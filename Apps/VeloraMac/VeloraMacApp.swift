@@ -722,12 +722,35 @@ final class MacAudioCaptureService: @unchecked Sendable {
     private var fileURL: URL?
     private var startedAt: Date?
     private var levelHandler: ((Float) -> Void)?
+    private var speechFrameHandler: (([Float]) -> Void)?
+    /// Created per recording when a speech-frame handler is set. Used only by
+    /// the tap thread, then by stop() once the tap has drained.
+    private var resampler: StreamingAudioResampler?
+    private var lastSpeechFrameError: Error?
     private var isTearingDown = false
 
     func setLevelHandler(_ handler: ((Float) -> Void)?) {
         lock.lock()
         levelHandler = handler
         lock.unlock()
+    }
+
+    /// Streams the recording as 16 kHz mono Float32 frames (the streaming
+    /// recognizer's input) while the .caf is written as before. Set before
+    /// `start()`; the handler runs on the audio thread, and once more on the
+    /// caller of `stop()` with the resampler's tail.
+    func setSpeechFrameHandler(_ handler: (([Float]) -> Void)?) {
+        lock.lock()
+        speechFrameHandler = handler
+        lock.unlock()
+    }
+
+    /// Resampling failure of the last recording, if any; frames stop flowing
+    /// after it while the .caf keeps recording, so callers can fall back to it.
+    var speechFrameError: Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastSpeechFrameError
     }
 
     func start() async throws -> URL {
@@ -763,7 +786,15 @@ final class MacAudioCaptureService: @unchecked Sendable {
 
         lock.lock()
         isTearingDown = false
+        let resampler = self.resampler
+        let frameHandler = speechFrameHandler
+        self.resampler = nil
         lock.unlock()
+
+        // The tap has drained, so the resampler is ours alone now.
+        if let resampler {
+            deliverSpeechFrames(frameHandler) { try resampler.flush() }
+        }
 
         return MacRecordedAudioClip(
             url: fileURL,
@@ -798,6 +829,7 @@ final class MacAudioCaptureService: @unchecked Sendable {
             .appendingPathComponent("velora-\(UUID().uuidString)")
             .appendingPathExtension("caf")
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let resampler = speechFrameHandler == nil ? nil : try StreamingAudioResampler(inputFormat: format)
 
         input.installTap(onBus: 0, bufferSize: 2_048, format: format) { [weak self] buffer, _ in
             self?.write(buffer)
@@ -809,6 +841,8 @@ final class MacAudioCaptureService: @unchecked Sendable {
         self.file = file
         self.fileURL = url
         self.startedAt = Date()
+        self.resampler = resampler
+        self.lastSpeechFrameError = nil
 
         return url
     }
@@ -817,12 +851,32 @@ final class MacAudioCaptureService: @unchecked Sendable {
         let level = Self.normalizedLevel(from: buffer)
         let handler: ((Float) -> Void)?
 
+        let resampler: StreamingAudioResampler?
+        let frameHandler: (([Float]) -> Void)?
+
         lock.lock()
         try? file?.write(from: buffer)
         handler = levelHandler
+        resampler = file == nil ? nil : self.resampler
+        frameHandler = speechFrameHandler
         lock.unlock()
 
         handler?(level)
+        if let resampler {
+            deliverSpeechFrames(frameHandler) { try resampler.convert(buffer) }
+        }
+    }
+
+    private func deliverSpeechFrames(_ handler: (([Float]) -> Void)?, _ convert: () throws -> [Float]) {
+        do {
+            let frames = try convert()
+            if !frames.isEmpty { handler?(frames) }
+        } catch {
+            lock.lock()
+            lastSpeechFrameError = error
+            resampler = nil
+            lock.unlock()
+        }
     }
 
     private static func normalizedLevel(from buffer: AVAudioPCMBuffer) -> Float {

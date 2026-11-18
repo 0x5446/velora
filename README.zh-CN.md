@@ -91,6 +91,8 @@ cd ../..
 
 应用会在仓库根目录下寻找 `Models/sensevoice/`（也支持 `~/workspace/velora/` 或 `~/Library/Application Support/Velora/`）。
 
+流式识别（进程内 X-ASR，sherpa-onnx，按 [`docs/SPECULATIVE_POLISH_UPGRADE.md`](docs/SPECULATIVE_POLISH_UPGRADE.md) 接入中）不需要 Python：运行 `scripts/setup_xasr.sh`，它会解析钉死版本的 sherpa-onnx Swift 包，并把校验过 SHA-256 的模型下载到 `Models/`。
+
 ### 2. 生成工程并构建
 
 ```bash

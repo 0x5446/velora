@@ -22,6 +22,8 @@ targets:
     dependencies:
       - package: Velora
         product: Velora
+      - package: Velora
+        product: VeloraXASR
     info:
       path: Apps/VeloraMac/Info.plist
       properties:

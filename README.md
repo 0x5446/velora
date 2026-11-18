@@ -91,6 +91,8 @@ cd ../..
 
 The app looks for `Models/sensevoice/` under the repo root (also `~/workspace/velora/` or `~/Library/Application Support/Velora/`).
 
+Streaming ASR (in-process X-ASR via sherpa-onnx, being integrated per [`docs/SPECULATIVE_POLISH_UPGRADE.md`](docs/SPECULATIVE_POLISH_UPGRADE.md)) needs no Python: `scripts/setup_xasr.sh` resolves the pinned sherpa-onnx Swift package and downloads the checksum-verified model into `Models/`.
+
 ### 2. Generate & build
 
 ```bash

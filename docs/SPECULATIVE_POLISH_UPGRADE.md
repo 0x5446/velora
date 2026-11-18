@@ -61,6 +61,25 @@ MacAudioCaptureService ──16 kHz 帧──▶ StreamingRecognizer（sherpa-on
 | S4 评测 | 回放基准：论文主集 220 段与真人长段，按真实语速推流，记 T3/T4；质量：用论文评审流程（DeepSeek 主评、Kimi 第二）跑 realx v2、gentest、改口集，加 Velora 六套门禁 | T4 p90 相对现状显著下降（配对 bootstrap CI 不跨 0）；质量不低于论文 v5.3 的验收数字 |
 | S5 收尾 | 翻译模式接入、包体积（MLX 内核运行时编译评估）、文档 | 另立 |
 
+## 4.1 S2 实施记录（2026-11-18）
+
+- **sherpa-onnx 版本改为 2.0.1**（不是 Velora 旧 venv 里的 1.13.3）：论文测试机与参考 venv 跑 X-ASR 用的都是 2.0.1，两版输出格式不同（1.13.3 出 "交易 ， 就"，2.0.1 出 "交易， 就"），v5.3 是按 2.0.1 的格式训练的。2.0.1 自带官方 SwiftPM 包（`SherpaOnnx.swift` + 静态 xcframework，URL 与 SHA-256 钉在上游清单里），`Velora/Package.swift` 直接 `exact: "2.0.1"` 依赖，`Package.resolved` 钉提交。
+- 代码：`StreamingRecognizer` 协议与 `StreamingTranscript`（拼接/清理与 pipeline.py 的 `join`/`clean` 一致）在 `Velora/Sources/Velora/StreamingRecognizer.swift`；`XASRRecognizer` 单独成 `VeloraXASR` 模块（仅 macOS，iOS 不链接 onnxruntime）。识别器配置、端点、补尾照抄论文：greedy、4 线程、rule1 2.4 s / rule2 0.3 s / rule3 300 s、每个端点后 reset、松键补 1.5 s 静音 + input-finished。官方 Swift 封装类只持有一条 stream，input-finished 后不能复用，所以 stream 生命周期直接调官方 C API，配置与结果对象用官方 `SherpaOnnx.swift`。
+- 录音：`MacAudioCaptureService.setSpeechFrameHandler` 在写 .caf 的同时经 `StreamingAudioResampler`（AVAudioConverter，跨缓冲保持滤波状态）送出 16 kHz 单声道帧。
+- 安装：`scripts/setup_xasr.sh`（解析 Swift 包 + 下载校验模型到 `Models/`）；诊断：`VeloraDiagnostics asr-stream <wav>`；评测：`pocs/tuning/xasr_eval.py`，结果 `pocs/tuning/xasr-results.json`。
+
+验收数据（M4 Pro；错误率按论文 bench_stream 的切分：汉字逐字、英文逐词，去标点大小写与口头禅，同一参考同一归一化）：
+
+| 数据 | X-ASR 流式 | SenseVoice（现有 sidecar） | X-ASR 松键→识别完毕 p50 / p90 |
+|---|---|---|---|
+| 论文 zh_real（60 段，17–93 s） | **4.62%** | 9.93% | 60 / 81 ms |
+| 论文 en_real（60 段，15–90 s） | **4.65%** | 5.34% | 59 / 78 ms |
+| Velora AISHELL 中文（30） | **4.33%** | 7.52% | 49 / 67 ms |
+| Velora ASCEND 中英混说（30） | **9.13%** | 15.15% | 48 / 72 ms |
+| Velora LibriSpeech 英文（20） | 3.72% | **3.47%** | 49 / 73 ms |
+
+论文集按 4 倍速推流，Velora 集按实时推流；两者的松键延迟一致。论文集里有 3 段延迟 0.2–5 s，是当时同机解压数据集抢 CPU 造成的，空闲时重跑为 54–74 ms，表中 p50/p90 不受影响。与论文 Python 管线（sherpa-onnx 2.0.1、50 ms 包、np.interp 重采样）逐段对比：字词差异 0.6%（中）/ 0.8%（英），错误率 4.76% / 4.55%，属同一水平；差异来自推流粒度（100 ms）和重采样器。注意：Velora 的 AISHELL 片段取自 AISHELL-1 训练集，两个模型都可能见过。
+
 ## 5. 已知风险
 
 | 风险 | 应对 |

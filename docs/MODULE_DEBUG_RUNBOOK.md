@@ -84,6 +84,23 @@ VELORA_TEST_AUDIO=/path/to/test.wav scripts/module_debug.sh asr
 VELORA_ASR_MODES="fast fallback" scripts/module_debug.sh asr
 ```
 
+### asr-stream
+
+In-process streaming ASR (X-ASR via sherpa-onnx, `XASRRecognizer`). Setup once with `scripts/setup_xasr.sh`.
+
+```bash
+swift build --package-path Velora -c release --product VeloraDiagnostics
+Velora/.build/release/VeloraDiagnostics asr-stream /path/to/audio.wav [--speed 1] [--gap-ms 350]
+```
+
+Checks:
+
+- the model loads and the file streams in 100 ms buffers (resampled to 16 kHz like the mic path)
+- `confirmed` / `endpoint` events print to stderr with wall-clock and audio-position stamps
+- the JSON report carries the final transcript and `release_to_final_ms` (key release → final text)
+
+`--speed 1` is real time; `--speed 0` pushes as fast as possible (release→final then includes decode backlog). Batch accuracy/latency against SenseVoice: `pocs/tuning/xasr_eval.py`.
+
 ### ollama
 
 ```bash

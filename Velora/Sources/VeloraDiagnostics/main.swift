@@ -6,6 +6,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Carbon
+import VeloraXASR
 #endif
 
 struct DiagnosticReport: Codable {
@@ -69,6 +70,8 @@ struct VeloraDiagnostics {
                 report = await focusedInsertReport(options: options)
             case "audio-record":
                 report = try await audioRecordReport(options: options)
+            case "asr-stream":
+                report = try await asrStreamReport(arguments: Array(arguments.dropFirst()), options: options)
             #endif
             case "--help", "-h", "help":
                 emit(
@@ -117,6 +120,7 @@ struct VeloraDiagnostics {
           VeloraDiagnostics accessibility [--prompt]
           VeloraDiagnostics insert-focused --text TEXT [--delay 3]
           VeloraDiagnostics audio-record [--seconds 2] [--output /tmp/test.caf]
+          VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--model-dir DIR] [--quiet]
         """
     }
 }
@@ -610,3 +614,141 @@ private extension String {
         return String(preview.prefix(maxLength)) + "..."
     }
 }
+
+#if os(macOS)
+/// `asr-stream <audio>`: replays an audio file through XASRRecognizer the way
+/// the app will feed it — 100 ms buffers at the file's native format, resampled
+/// to 16 kHz mono by StreamingAudioResampler — then `--gap-ms` of silence
+/// (speaker stopped, key not yet released), then `finish()` (key release).
+///
+/// `--speed 1` paces buffers in real time (default); `--speed N` runs N× faster;
+/// `--speed 0` pushes as fast as possible (release→final then includes any
+/// decode backlog). Events stream to stderr as they arrive; the JSON report
+/// on stdout carries the final transcript and timings.
+func asrStreamReport(arguments: [String], options: DiagnosticOptions) async throws -> DiagnosticReport {
+    let positional = arguments.first { !$0.hasPrefix("--") }
+    guard let audioPath = positional ?? options.optionalValue("--audio") else {
+        throw PipelineError.unsupportedMode("asr-stream requires an audio path")
+    }
+    let speed = Double(options.value("--speed", default: "1")) ?? 1
+    let gapMS = options.intValue("--gap-ms", default: 350)
+    let chunkMS = options.intValue("--chunk-ms", default: 100)
+    let quiet = options.flag("--quiet")
+
+    let configuration: XASRRecognizer.Configuration
+    if let directory = options.optionalValue("--model-dir") {
+        configuration = .init(modelDirectory: URL(fileURLWithPath: directory))
+    } else if let resolved = XASRRecognizer.Configuration.resolvedDefault() {
+        configuration = resolved
+    } else {
+        throw PipelineError.asrUnavailable("xasr_model_missing: run scripts/setup_xasr.sh or set VELORA_XASR_DIR")
+    }
+
+    let loadStart = Date()
+    let recognizer = try XASRRecognizer(configuration: configuration)
+    let loadMS = elapsedMS(since: loadStart)
+
+    let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
+    let format = file.processingFormat
+    let chunkFrames = AVAudioFrameCount(format.sampleRate * Double(chunkMS) / 1_000)
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames),
+          let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames) else {
+        throw PipelineError.asrUnavailable("audio_buffer_alloc_failed")
+    }
+    silence.frameLength = chunkFrames
+    for channel in 0..<Int(format.channelCount) {
+        silence.floatChannelData?[channel].update(repeating: 0, count: Int(chunkFrames))
+    }
+    let resampler = try StreamingAudioResampler(inputFormat: format)
+    let audioMS = Int(Double(file.length) / format.sampleRate * 1_000)
+
+    let start = Date()
+    let events = recognizer.start(sampleRate: Int(resampler.outputFormat.sampleRate))
+    let log = EventLog(start: start, quiet: quiet)
+    let collector = Task {
+        for await event in events { log.record(event) }
+    }
+
+    var pushedMS = 0.0
+    func push(_ input: AVAudioPCMBuffer) async throws {
+        recognizer.accept(samples: try resampler.convert(input))
+        pushedMS += Double(input.frameLength) / format.sampleRate * 1_000
+        log.audioMS = Int(pushedMS)
+        if speed > 0 {
+            let due = pushedMS / speed / 1_000
+            let wait = due - Date().timeIntervalSince(start)
+            if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        }
+    }
+
+    while file.framePosition < file.length {
+        try file.read(into: buffer, frameCount: chunkFrames)
+        try await push(buffer)
+    }
+    for _ in 0..<max(0, gapMS / chunkMS) {
+        try await push(silence)
+    }
+    recognizer.accept(samples: try resampler.flush())
+
+    let release = Date()
+    let final = await recognizer.finish()
+    let releaseToFinalMS = elapsedMS(since: release)
+    await collector.value
+
+    return DiagnosticReport(
+        module: "asr-stream",
+        ok: !final.isEmpty,
+        summary: "asr_stream_ok",
+        details: [
+            "audio": audioPath,
+            "model": configuration.modelDirectory.lastPathComponent,
+            "speed": "\(speed)",
+            "events": log.lines.joined(separator: "\n"),
+        ],
+        metrics: [
+            "release_to_final_ms": releaseToFinalMS,
+            "model_load_ms": loadMS,
+            "audio_ms": audioMS,
+            "wall_ms": elapsedMS(since: start),
+            "endpoints": log.endpoints,
+        ],
+        output: final
+    )
+}
+
+/// Collects recognizer events with wall-clock and audio-position stamps.
+private final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private let start: Date
+    private let quiet: Bool
+    private var _lines: [String] = []
+    private var _endpoints = 0
+    private var _audioMS = 0
+
+    init(start: Date, quiet: Bool) {
+        self.start = start
+        self.quiet = quiet
+    }
+
+    var audioMS: Int {
+        get { lock.withLock { _audioMS } }
+        set { lock.withLock { _audioMS = newValue } }
+    }
+    var lines: [String] { lock.withLock { _lines } }
+    var endpoints: Int { lock.withLock { _endpoints } }
+
+    func record(_ event: StreamingRecognizerEvent) {
+        let line: String
+        let stamp = "t=\(elapsedMS(since: start))ms audio=\(audioMS)ms"
+        switch event {
+        case .confirmed(let text):
+            line = "\(stamp) confirmed \(text)"
+        case .endpoint(let seq, _):
+            line = "\(stamp) endpoint #\(seq)"
+            lock.withLock { _endpoints = seq }
+        }
+        lock.withLock { _lines.append(line) }
+        if !quiet { FileHandle.standardError.write(Data((line + "\n").utf8)) }
+    }
+}
+#endif
