@@ -24,6 +24,11 @@ targets:
         product: Velora
       - package: Velora
         product: VeloraXASR
+      # In-process MLX polisher; pulls the local mlx-swift-lm / mlx-swift
+      # forks (see Velora/Package.swift). Must be built with xcodebuild so
+      # the MLX Metal shaders are compiled into mlx-swift_Cmlx.bundle.
+      - package: Velora
+        product: VeloraMLX
     info:
       path: Apps/VeloraMac/Info.plist
       properties:

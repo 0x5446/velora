@@ -317,6 +317,8 @@ final class MacDictationController {
     private var undoMonitor: Any?
     private var undoWatchExpiry: Task<Void, Never>?
     private var contextPrepTask: Task<MacPreparedPipelineContext?, Never>?
+    /// Speculative-path session of the current recording (input mode only).
+    private var speculativeSession: MacSpeculativeSession?
     /// Persistent hotword memory (Phase 2). Seeded once from the demo term
     /// set, then grows from the correction journal. Nil only if the store
     /// cannot open — we then fall back to the in-memory demo terms.
@@ -371,6 +373,7 @@ final class MacDictationController {
         recordingStartTask?.cancel()
         pipelineTask?.cancel()
         contextPrepTask?.cancel()
+        detachSpeculativeSession()?.cancel()
         stopUndoWatch()
         postInsertObserver.invalidate()
     }
@@ -492,14 +495,37 @@ final class MacDictationController {
 
     func prewarmModelMode(_ mode: WhisperModelMode? = nil) {
         let mode = mode ?? settingsStore.load().asrModelMode
+        // With the speculative path active, input mode needs X-ASR + MLX, not
+        // Ollama; translate mode still warms Ollama at each recording start.
+        let speculative = Self.speculativePathAvailable
+        if speculative {
+            MacSpeculativeEngines.shared.prewarm()
+        }
         Task { [senseVoiceEngine] in
             if let senseVoiceEngine {
                 try? await senseVoiceEngine.prewarm()
             }
-            _ = await LocalModelPrewarmer.prewarmForMac(
-                whisper: .configuration(for: mode)
-            )
+            if speculative {
+                _ = try? WhisperCLIConfiguration.configuration(for: mode).prewarmModelFileCache()
+            } else {
+                _ = await LocalModelPrewarmer.prewarmForMac(
+                    whisper: .configuration(for: mode)
+                )
+            }
         }
+    }
+
+    /// Speculative path enabled in settings and its models installed.
+    static var speculativePathAvailable: Bool {
+        MacSpeculativePolishSettings.isEnabled && MacSpeculativeEngines.assetsAvailable
+    }
+
+    /// Clears the speculative session and the audio frame handler feeding it.
+    private func detachSpeculativeSession() -> MacSpeculativeSession? {
+        let session = speculativeSession
+        speculativeSession = nil
+        audioService.setSpeechFrameHandler(nil)
+        return session
     }
 
     func insertProbeText() {
@@ -744,6 +770,7 @@ final class MacDictationController {
         if let clip = audioService.stop() {
             try? FileManager.default.removeItem(at: clip.url)
         }
+        detachSpeculativeSession()?.cancel()
         refreshEscapeCancellationState()
         floatingPanel.show(
             MacFloatingStatus(
@@ -772,12 +799,23 @@ final class MacDictationController {
             )
         )
 
-        // The compose model may have been evicted by Ollama's keep_alive
-        // after a long idle; kick the reload now so its ~4s cost hides
-        // inside the user's own speaking time instead of stalling the first
-        // insert. Cheap no-op when the model is already warm.
-        Task {
-            try? await OllamaLocalClient().prewarm()
+        // Input mode on the speculative path: stream 16 kHz frames into
+        // X-ASR while recording; endpoints drive the rolling regenerations.
+        // Nil (legacy path) in translate mode, when disabled, or while the
+        // engines are still loading.
+        detachSpeculativeSession()?.cancel()
+        if settings.mode == .input, MacSpeculativePolishSettings.isEnabled,
+           let session = MacSpeculativeEngines.shared.makeSession() {
+            speculativeSession = session
+            audioService.setSpeechFrameHandler { samples in session.accept(samples) }
+        } else {
+            // The compose model may have been evicted by Ollama's keep_alive
+            // after a long idle; kick the reload now so its ~4s cost hides
+            // inside the user's own speaking time instead of stalling the first
+            // insert. Cheap no-op when the model is already warm.
+            Task {
+                try? await OllamaLocalClient().prewarm()
+            }
         }
 
         // Settle any live post-insert observation and lazy-diff the previous
@@ -827,6 +865,9 @@ final class MacDictationController {
                     if let clip = audioService.stop() {
                         try? FileManager.default.removeItem(at: clip.url)
                     }
+                    if generation == recordingGeneration {
+                        detachSpeculativeSession()?.cancel()
+                    }
                     return
                 }
                 recordingStartTask = nil
@@ -850,6 +891,7 @@ final class MacDictationController {
                 isRecording = false
                 activeSettings = nil
                 audioService.setLevelHandler(nil)
+                detachSpeculativeSession()?.cancel()
                 refreshEscapeCancellationState()
                 floatingPanel.show(
                     MacFloatingStatus(
@@ -867,7 +909,19 @@ final class MacDictationController {
     private func stopAndRunPipeline() {
         recordingStartTask?.cancel()
         recordingStartTask = nil
-        guard let clip = audioService.stop() else {
+        // stop() delivers the resampler tail to the session before returning.
+        let clipOrNil = audioService.stop()
+        var speculative = detachSpeculativeSession()
+        if let error = audioService.speechFrameError {
+            // Frames stopped mid-recording: the streamed transcript is partial,
+            // so this dictation goes through the legacy path on the .caf.
+            MacLearningDebugLog.log("speculative: frame delivery failed (\(error)), legacy path")
+            speculative?.cancel()
+            speculative = nil
+        }
+        speculative?.release()
+        guard let clip = clipOrNil else {
+            speculative?.cancel()
             isRecording = false
             refreshEscapeCancellationState()
             floatingPanel.show(
@@ -880,7 +934,7 @@ final class MacDictationController {
             )
             return
         }
-        runPipeline(with: clip)
+        runPipeline(with: clip, speculative: speculative)
     }
 
     /// Developer-mode automation entry: run a prepared wav through the EXACT
@@ -936,7 +990,8 @@ final class MacDictationController {
     /// stopAndRunPipeline so the debug bridge can inject a prepared clip.
     private func runPipeline(
         with clip: MacRecordedAudioClip,
-        targetOverride: MacInsertionTarget? = nil
+        targetOverride: MacInsertionTarget? = nil,
+        speculative: MacSpeculativeSession? = nil
     ) {
         let settings = activeSettings ?? settingsStore.load()
         let insertionTarget = targetOverride ?? MacInsertionTarget.captureFrontmost()
@@ -983,7 +1038,26 @@ final class MacDictationController {
                 // Insertion is driven here (not inside the pipeline) so both
                 // modes get target-app protection: we re-activate the app the
                 // user was in at release time before posting Cmd+V.
-                let result = try await makePipeline(for: settings, prepared: prepared).run(
+                var pipeline = makePipeline(for: settings, prepared: prepared)
+                if let speculative {
+                    // Release → final transcript → committed polish. The rest of
+                    // the pipeline (hard-replace hotwords, rule floor, guards,
+                    // journal, paste) runs unchanged on top of it. An empty
+                    // transcript falls back to the legacy ASR on the .caf.
+                    let outcome = try await speculative.finish(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
+                    let trace = outcome.trace
+                    MacLearningDebugLog.log(
+                        "speculative: t_asr=\(outcome.releaseToTranscriptMS)ms commit=\(outcome.commitMS)ms final=\(trace?.finalSource ?? "-") endpoints=\(trace?.endpoints.count ?? 0) started=\(trace?.started ?? 0) cancelled=\(trace?.cancelled ?? 0) failure=\(outcome.failure ?? "none")"
+                    )
+                    if !outcome.transcript.isEmpty {
+                        pipeline.asrEngine = StreamedTranscriptASREngine(transcript: outcome.transcript)
+                        pipeline.textEngine = SpeculativeComposeEngine(
+                            polishedText: outcome.polished,
+                            unavailableReason: outcome.failure ?? "unavailable"
+                        )
+                    }
+                }
+                let result = try await pipeline.run(
                     PipelineRunRequest(
                         platform: .macOS,
                         mode: settings.mode,

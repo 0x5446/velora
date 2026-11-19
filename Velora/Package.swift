@@ -3,6 +3,14 @@
 
 import PackageDescription
 
+// Local forks used by the in-process MLX polisher until they are published:
+// mlx-swift-lm (branch predicted-outputs, adds PredictedOutputTokenIterator),
+// which itself depends on ../mlx-swift (branch mlx-core-main, MLX core with
+// PR #4787). Override the checkout location with VELORA_MLX_SWIFT_LM_PATH.
+let mlxSwiftLMPath = Context.environment["VELORA_MLX_SWIFT_LM_PATH"]
+    ?? Context.environment["HOME"].map { "\($0)/workspace/mlx-fork/mlx-swift-lm" }
+    ?? "../../mlx-fork/mlx-swift-lm"
+
 let package = Package(
     name: "Velora",
     platforms: [
@@ -21,6 +29,11 @@ let package = Package(
             name: "VeloraXASR",
             targets: ["VeloraXASR"]
         ),
+        // In-process draft-verified polish on MLX. macOS only, same reason.
+        .library(
+            name: "VeloraMLX",
+            targets: ["VeloraMLX"]
+        ),
         .executable(
             name: "VeloraMac",
             targets: ["VeloraMac"]
@@ -37,12 +50,16 @@ let package = Package(
         // paper harness ran X-ASR with (its transcripts are format-sensitive:
         // 1.13.x emits "交易 ， 就", 2.0.1 emits "交易， 就").
         .package(url: "https://github.com/k2-fsa/sherpa-onnx", exact: "2.0.1"),
+        // FoundationModels adapter trait off: only MLXLLM/MLXLMCommon are used.
+        .package(path: mlxSwiftLMPath, traits: []),
+        .package(url: "https://github.com/huggingface/swift-transformers", from: "1.1.0"),
     ],
     targets: [
         // Targets are the basic building blocks of a package, defining a module or a test suite.
         // Targets can depend on other targets in this package and products from dependencies.
         .target(
-            name: "Velora"
+            name: "Velora",
+            resources: [.copy("Resources/polish_v3.3.txt")]
         ),
         .target(
             name: "VeloraXASR",
@@ -51,13 +68,22 @@ let package = Package(
                 .product(name: "sherpa-onnx", package: "sherpa-onnx", condition: .when(platforms: [.macOS])),
             ]
         ),
+        .target(
+            name: "VeloraMLX",
+            dependencies: [
+                "Velora",
+                .product(name: "MLXLLM", package: "mlx-swift-lm", condition: .when(platforms: [.macOS])),
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm", condition: .when(platforms: [.macOS])),
+                .product(name: "Tokenizers", package: "swift-transformers", condition: .when(platforms: [.macOS])),
+            ]
+        ),
         .executableTarget(
             name: "VeloraMac",
             dependencies: ["Velora"]
         ),
         .executableTarget(
             name: "VeloraDiagnostics",
-            dependencies: ["Velora", "VeloraXASR"]
+            dependencies: ["Velora", "VeloraXASR", "VeloraMLX"]
         ),
         .testTarget(
             name: "VeloraTests",

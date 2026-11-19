@@ -1,0 +1,232 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import Velora
+
+/// Polisher stand-in: each call "decodes" in 10 ms rounds and checks for
+/// cancellation between rounds, like the MLX polisher. Output is "P(<transcript>)".
+private actor FakePolisher: DraftPolisher {
+    struct Call: Equatable {
+        var transcript: String
+        var draft: [Int]?
+    }
+
+    private let roundsFor: @Sendable (String) -> Int
+    private let failing: Set<String>
+    private(set) var calls: [Call] = []
+    private(set) var running = 0
+    private(set) var maxRunning = 0
+
+    init(failing: Set<String> = [], roundsFor: @escaping @Sendable (String) -> Int = { _ in 1 }) {
+        self.failing = failing
+        self.roundsFor = roundsFor
+    }
+
+    struct Failure: Error {}
+
+    static func tokens(_ text: String) -> [Int] {
+        text.unicodeScalars.map { Int($0.value) }
+    }
+
+    func polish(transcript: String, draft: [Int]?) async throws -> PolishResult {
+        calls.append(Call(transcript: transcript, draft: draft))
+        running += 1
+        maxRunning = max(maxRunning, running)
+        defer { running -= 1 }
+        for _ in 0..<roundsFor(transcript) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            try Task.checkCancellation()
+        }
+        if failing.contains(transcript) { throw Failure() }
+        let text = "P(\(transcript))"
+        return PolishResult(text: text, tokens: Self.tokens(text), stats: PolishStats(draftTokens: draft?.count ?? 0))
+    }
+}
+
+private func waitUntil(_ condition: @Sendable () async -> Bool) async {
+    for _ in 0..<500 where !(await condition()) {
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+}
+
+@Test func punctuationOnlyEndpointsDoNotStartRegenerations() async throws {
+    let polisher = FakePolisher()
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("你好")
+    await composer.onEndpoint("你好，")
+    await composer.onEndpoint("你好， ")
+    await composer.onEndpoint("你好， 世界")
+    let output = try await composer.commit("你好， 世界")
+
+    #expect(output.trace.endpoints.map(\.started) == [true, false, false, true])
+    #expect(output.trace.started == 2)
+    // The first may be superseded before it reaches the polisher.
+    #expect(await polisher.calls.last?.transcript == "你好， 世界")
+    #expect(output.text == "P(你好， 世界)")
+}
+
+@Test func runningRegenerationIsCancelledOnlyBySupersedingEndpoint() async throws {
+    let polisher = FakePolisher { _ in 30 }
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("a")
+    await composer.onEndpoint("a b")
+    let output = try await composer.commit("a b")
+
+    // "a" was superseded; "a b" was the final transcript, so commit waited for it.
+    #expect(output.trace.cancelled == 1)
+    #expect(output.trace.finished == 1)
+    #expect(output.trace.finalSource == "awaited")
+    #expect(output.text == "P(a b)")
+    #expect(await polisher.maxRunning == 1)
+}
+
+@Test func commitWaitsForInFlightRegenerationOfSameTranscript() async throws {
+    let polisher = FakePolisher { _ in 10 }
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("one two")
+    let output = try await composer.commit("one two")
+
+    #expect(output.trace.cancelled == 0)
+    #expect(output.trace.finalSource == "awaited")
+    #expect(await polisher.calls.count == 1)
+}
+
+@Test func commitReusesFinishedRegenerationCoveringFinalTranscript() async throws {
+    let polisher = FakePolisher()
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("hello world")
+    await waitUntil { await composer.currentTrace.finished == 1 }
+    let output = try await composer.commit("hello world")
+
+    #expect(output.trace.finalSource == "reused")
+    #expect(output.text == "P(hello world)")
+    #expect(await polisher.calls.count == 1)
+}
+
+@Test func commitWithNewerTextCancelsInFlightAndRegeneratesWithLatestDraft() async throws {
+    let polisher = FakePolisher { $0 == "a" ? 1 : 50 }
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("a")
+    await waitUntil { await composer.currentTrace.finished == 1 }
+    await composer.onEndpoint("a b")
+    await waitUntil { await polisher.calls.count == 2 }
+    let output = try await composer.commit("a b c")
+
+    let calls = await polisher.calls
+    #expect(calls.map(\.transcript) == ["a", "a b", "a b c"])
+    // Both later calls get the last finished output as draft.
+    #expect(calls[1].draft == FakePolisher.tokens("P(a)"))
+    #expect(calls[2].draft == FakePolisher.tokens("P(a)"))
+    #expect(output.trace.cancelled == 1)
+    #expect(output.trace.finalSource == "regenerated")
+    #expect(output.text == "P(a b c)")
+    #expect(await polisher.maxRunning == 1)
+}
+
+@Test func failedRegenerationFallsBackToFinalRegeneration() async throws {
+    let polisher = FakePolisher(failing: ["x"])
+    let composer = RollingComposer(polisher: polisher)
+
+    await composer.onEndpoint("x")
+    await waitUntil { await composer.currentTrace.failed == 1 }
+    let output = try await composer.commit("x y")
+
+    #expect(output.trace.failed == 1)
+    #expect(output.trace.finalSource == "regenerated")
+    #expect(await polisher.calls.map(\.draft) == [nil, nil])
+}
+
+@Test func commitThrowsWhenFinalRegenerationFails() async {
+    let polisher = FakePolisher(failing: ["y"])
+    let composer = RollingComposer(polisher: polisher)
+
+    await #expect(throws: FakePolisher.Failure.self) {
+        _ = try await composer.commit("y")
+    }
+    #expect(await composer.currentTrace.failed == 1)
+}
+
+@Test func endpointsAfterCommitOrCancelAreIgnored() async throws {
+    let polisher = FakePolisher()
+    let composer = RollingComposer(polisher: polisher)
+    await composer.cancel()
+    await composer.onEndpoint("late")
+    #expect(await composer.currentTrace.started == 0)
+}
+
+// MARK: - Assets and cleanup
+
+@Test func bundledPromptIsThePapersFinalV33() throws {
+    let prompt = try SpeculativePolishAssets.systemPrompt()
+    let digest = Insecure.MD5.hash(data: Data(prompt.utf8)).map { String(format: "%02x", $0) }.joined()
+    #expect(digest == SpeculativePolishAssets.promptMD5)
+    #expect(digest == "70669430004ba3d100746c804d6388cc")
+}
+
+@Test func userMessageMatchesTrainingFormat() {
+    #expect(SpeculativePolishAssets.userMessage(transcript: "你好 world") == "<TRANSCRIPT>\n你好 world\n</TRANSCRIPT>")
+}
+
+@Test func outputCleanupStripsThinkBlockAndWhitespace() {
+    #expect(PolishOutputCleanup.clean("<think>\n\n</think>\n\n你好，世界。\n") == "你好，世界。")
+    #expect(PolishOutputCleanup.clean("  plain text\n") == "plain text")
+    #expect(PolishOutputCleanup.clean("<think>a</think>x<think>b</think>y") == "xy")
+    // Line breaks inside the output are content (paragraphs, lists).
+    #expect(PolishOutputCleanup.clean("第一段。\n\n第二段。") == "第一段。\n\n第二段。")
+}
+
+@Test func contentKeyIgnoresPunctuationAndWhitespace() {
+    #expect(RollingComposer.contentKey("交易， 就。") == RollingComposer.contentKey("交易就"))
+    #expect(RollingComposer.contentKey("Hello, world.") == "Helloworld")
+    #expect(RollingComposer.contentKey("50%") == "50")
+}
+
+// MARK: - Speculative compose post-processing
+
+private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> ComposeRequest {
+    ComposeRequest(
+        text: text,
+        mode: .input,
+        sourceLanguage: "zh",
+        context: ContextSnapshot(appBundle: "test", nearbyText: "", mode: .input),
+        glossary: glossary
+    )
+}
+
+@Test func speculativeComposeShipsPolishedText() async throws {
+    let engine = SpeculativeComposeEngine(polishedText: "<think></think>明天上午十点开会。")
+    let result = try await engine.compose(inputRequest("嗯明天上午十点开会"))
+    #expect(result.polishedText == "明天上午十点开会。")
+    #expect(result.engine.hasPrefix("mlx:"))
+    #expect(result.warnings.isEmpty)
+}
+
+@Test func speculativeComposeFallsBackToRuleFloorWhenUnavailable() async throws {
+    let engine = SpeculativeComposeEngine(polishedText: nil, unavailableReason: "deadline")
+    let result = try await engine.compose(inputRequest("嗯明天上午十点开会"))
+    #expect(result.engine == "rules")
+    #expect(result.warnings.contains("speculative_polish_fallback:deadline"))
+    #expect(!result.polishedText.isEmpty)
+}
+
+@Test func speculativeComposeRejectsPolishThatDropsProtectedLiteral() async throws {
+    let engine = SpeculativeComposeEngine(polishedText: "打开那个网址看看。")
+    let result = try await engine.compose(inputRequest("打开 https://velora.app/docs 看看"))
+    #expect(result.engine == "rules")
+    #expect(result.polishedText.contains("https://velora.app/docs"))
+    #expect(result.warnings.contains { $0.hasPrefix("compose_polished_guard:") })
+}
+
+@Test func streamedTranscriptEngineReturnsTranscriptAndRejectsSilence() async throws {
+    let result = try await StreamedTranscriptASREngine(transcript: " 你好世界 ").transcribe(ASRRequest(audioPath: nil, sourceLanguage: "zh"))
+    #expect(result.text == "你好世界")
+    #expect(result.engine == "xasr")
+    await #expect(throws: PipelineError.self) {
+        _ = try await StreamedTranscriptASREngine(transcript: "  ").transcribe(ASRRequest(audioPath: nil, sourceLanguage: "zh"))
+    }
+}

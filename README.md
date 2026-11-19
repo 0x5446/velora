@@ -91,7 +91,15 @@ cd ../..
 
 The app looks for `Models/sensevoice/` under the repo root (also `~/workspace/velora/` or `~/Library/Application Support/Velora/`).
 
-Streaming ASR (in-process X-ASR via sherpa-onnx, being integrated per [`docs/SPECULATIVE_POLISH_UPGRADE.md`](docs/SPECULATIVE_POLISH_UPGRADE.md)) needs no Python: `scripts/setup_xasr.sh` resolves the pinned sherpa-onnx Swift package and downloads the checksum-verified model into `Models/`.
+#### Speculative input path (X-ASR + MLX, default for input mode)
+
+Input mode runs the paper architecture in-process ([`docs/SPECULATIVE_POLISH_UPGRADE.md`](docs/SPECULATIVE_POLISH_UPGRADE.md)): streaming X-ASR while you speak, a full re-polish at every recognizer endpoint with the previous output as a verified draft, and one final regeneration on release. No Python, no Ollama. It needs three things; when any is missing, input mode silently uses the legacy SenseVoice + Ollama pipeline above.
+
+1. **X-ASR model**: `scripts/setup_xasr.sh` resolves the pinned sherpa-onnx Swift package and downloads the checksum-verified model into `Models/` (override with `VELORA_XASR_DIR`).
+2. **Polish model**: the paper's fine-tuned Qwen3-1.7B v5.3 as MLX 4-bit, in `Models/qwen3-1_7b-v53-mlx-4bit/` (override with `VELORA_POLISH_MODEL_DIR`). Like the other models it is looked up under the repo root, `VELORA_SENSEVOICE_ROOT`, or `~/workspace/velora/`. Not distributed yet.
+3. **Local MLX forks** (until published): `~/workspace/mlx-fork/mlx-swift-lm` (branch `predicted-outputs`, adds `PredictedOutputTokenIterator`) next to `~/workspace/mlx-fork/mlx-swift` (branch `mlx-core-main`, MLX core with PR #4787). `Velora/Package.swift` points at them; override the location with `VELORA_MLX_SWIFT_LM_PATH`. Anything that runs MLX must be built with `xcodebuild` (SwiftPM's command line cannot compile the Metal shaders); `swift test` still works for the non-MLX tests.
+
+The prompt (paper's final v3.3) ships in the package (`Velora/Sources/Velora/Resources/polish_v3.3.txt`). Developer mode → Settings has a toggle to send input mode back to the legacy path; translate mode always uses it.
 
 ### 2. Generate & build
 
@@ -138,6 +146,7 @@ Apps/VeloraMac/        macOS menu-bar app (HUD, review card, settings, Fn event 
 Apps/VeloraiOS/        iOS prototype harness
 Apps/VeloraKeyboard/   iOS custom keyboard extension (bridge insertion)
 Velora/                Swift package: pipeline, engines, design system, storage
+                       (VeloraXASR: streaming ASR; VeloraMLX: draft-verified polish, macOS only)
 docs/                  product/tech design, model strategy, tuning reports
 scripts/               SenseVoice sidecar, icon generator, eval harnesses
 pocs/                  early proof-of-concept spikes

@@ -72,6 +72,8 @@ struct VeloraDiagnostics {
                 report = try await audioRecordReport(options: options)
             case "asr-stream":
                 report = try await asrStreamReport(arguments: Array(arguments.dropFirst()), options: options)
+            case "dictate-replay":
+                report = try await dictateReplayReport(arguments: Array(arguments.dropFirst()), options: options)
             #endif
             case "--help", "-h", "help":
                 emit(
@@ -121,6 +123,7 @@ struct VeloraDiagnostics {
           VeloraDiagnostics insert-focused --text TEXT [--delay 3]
           VeloraDiagnostics audio-record [--seconds 2] [--output /tmp/test.caf]
           VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--model-dir DIR] [--quiet]
+          VeloraDiagnostics dictate-replay AUDIO... [--speed 1] [--no-draft] [--gap-ms 350] [--model-dir DIR] [--polish-model-dir DIR] [--out rows.json] [--quiet]
         """
     }
 }
@@ -635,60 +638,22 @@ func asrStreamReport(arguments: [String], options: DiagnosticOptions) async thro
     let chunkMS = options.intValue("--chunk-ms", default: 100)
     let quiet = options.flag("--quiet")
 
-    let configuration: XASRRecognizer.Configuration
-    if let directory = options.optionalValue("--model-dir") {
-        configuration = .init(modelDirectory: URL(fileURLWithPath: directory))
-    } else if let resolved = XASRRecognizer.Configuration.resolvedDefault() {
-        configuration = resolved
-    } else {
-        throw PipelineError.asrUnavailable("xasr_model_missing: run scripts/setup_xasr.sh or set VELORA_XASR_DIR")
-    }
+    let configuration = try xasrConfiguration(options: options)
 
     let loadStart = Date()
     let recognizer = try XASRRecognizer(configuration: configuration)
     let loadMS = elapsedMS(since: loadStart)
 
-    let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
-    let format = file.processingFormat
-    let chunkFrames = AVAudioFrameCount(format.sampleRate * Double(chunkMS) / 1_000)
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames),
-          let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkFrames) else {
-        throw PipelineError.asrUnavailable("audio_buffer_alloc_failed")
-    }
-    silence.frameLength = chunkFrames
-    for channel in 0..<Int(format.channelCount) {
-        silence.floatChannelData?[channel].update(repeating: 0, count: Int(chunkFrames))
-    }
-    let resampler = try StreamingAudioResampler(inputFormat: format)
-    let audioMS = Int(Double(file.length) / format.sampleRate * 1_000)
+    let replayer = try AudioFileReplayer(path: audioPath, chunkMS: chunkMS)
+    let audioMS = replayer.audioMS
 
     let start = Date()
-    let events = recognizer.start(sampleRate: Int(resampler.outputFormat.sampleRate))
+    let events = recognizer.start(sampleRate: replayer.outputSampleRate)
     let log = EventLog(start: start, quiet: quiet)
     let collector = Task {
         for await event in events { log.record(event) }
     }
-
-    var pushedMS = 0.0
-    func push(_ input: AVAudioPCMBuffer) async throws {
-        recognizer.accept(samples: try resampler.convert(input))
-        pushedMS += Double(input.frameLength) / format.sampleRate * 1_000
-        log.audioMS = Int(pushedMS)
-        if speed > 0 {
-            let due = pushedMS / speed / 1_000
-            let wait = due - Date().timeIntervalSince(start)
-            if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-        }
-    }
-
-    while file.framePosition < file.length {
-        try file.read(into: buffer, frameCount: chunkFrames)
-        try await push(buffer)
-    }
-    for _ in 0..<max(0, gapMS / chunkMS) {
-        try await push(silence)
-    }
-    recognizer.accept(samples: try resampler.flush())
+    try await replayer.run(into: recognizer, speed: speed, gapMS: gapMS, start: start) { log.audioMS = $0 }
 
     let release = Date()
     let final = await recognizer.finish()

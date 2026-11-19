@@ -40,6 +40,7 @@ struct MacSettingsView: View {
     @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var systemProbeStatus = ""
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
+    @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
     @AppStorage(MacLearningSettings.learningEnabledKey) private var learningEnabled = true
     @AppStorage(MacLearningSettings.audioRetentionKey) private var retainAudioClips = false
     @AppStorage("velora.settings.dictionaryExpanded") private var dictionaryExpanded = false
@@ -307,6 +308,17 @@ struct MacSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            Toggle("输入模式：流式识别 + 本地草稿润色", isOn: $speculativePolishEnabled)
+                .onChange(of: speculativePolishEnabled) { _, enabled in
+                    if enabled, MacSpeculativeEngines.assetsAvailable {
+                        MacSpeculativeEngines.shared.prewarm()
+                    }
+                }
+            Text(MacSpeculativeEngines.assetsAvailable
+                ? "关闭后输入模式回到旧链路（SenseVoice + Ollama）。翻译模式始终走旧链路。"
+                : "未找到 X-ASR 或润色模型，输入模式正在使用旧链路。见 README 的安装步骤。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("运行时") {
                 Text(viewModel.runtimeSettingsSummary)
                     .font(VeloraFont.mono(11))

@@ -80,6 +80,31 @@ MacAudioCaptureService ──16 kHz 帧──▶ StreamingRecognizer（sherpa-on
 
 论文集按 4 倍速推流，Velora 集按实时推流；两者的松键延迟一致。论文集里有 3 段延迟 0.2–5 s，是当时同机解压数据集抢 CPU 造成的，空闲时重跑为 54–74 ms，表中 p50/p90 不受影响。与论文 Python 管线（sherpa-onnx 2.0.1、50 ms 包、np.interp 重采样）逐段对比：字词差异 0.6%（中）/ 0.8%（英），错误率 4.76% / 4.55%，属同一水平；差异来自推流粒度（100 ms）和重采样器。注意：Velora 的 AISHELL 片段取自 AISHELL-1 训练集，两个模型都可能见过。
 
+## 4.2 S3 实施记录（2026-11-19）
+
+- **依赖**：`Velora/Package.swift` 新增 `VeloraMLX` 模块（仅 macOS，iOS 不链接 MLX），依赖本地分支 `~/workspace/mlx-fork/mlx-swift-lm`（`predicted-outputs`，含 `PredictedOutputTokenIterator`；它再依赖同级 `mlx-swift` 的 `mlx-core-main`）与 `swift-transformers`（Tokenizers）。路径默认取 `$HOME/workspace/mlx-fork/mlx-swift-lm`，可用 `VELORA_MLX_SWIFT_LM_PATH` 覆盖；分支发布后改成 URL 依赖。只用 MLXLLM/MLXLMCommon，没有用 MLXHuggingFace：它的分词器加载宏只是十几行适配代码，直接写在 `MLXDraftPolisher.swift` 里，省掉 swift-syntax 宏插件和 Xcode 的宏信任提示；mlx-swift-lm 的 FoundationModels trait 关闭。
+- **提示与模型**：v3.3 提示原样随包（`Velora/Sources/Velora/Resources/polish_v3.3.txt`，测试校验 md5 70669430…）；user 段与训练一致 `<TRANSCRIPT>\n{转写}\n</TRANSCRIPT>`；贪心、关思考。模型 `Models/qwen3-1_7b-v53-mlx-4bit`，查找规则同 X-ASR（`VELORA_POLISH_MODEL_DIR` 优先）。
+- **代码**（每个类型一件事）：
+  - `DraftPolisher` 协议 + `PolishResult/PolishStats`（`Velora/Sources/Velora/SpeculativePolish.swift`）。
+  - `MLXDraftPolisher`（VeloraMLX）：持有模型与一份 KV 缓存；按与上一次提示的最长公共前缀复用缓存；有草稿用 `PredictedOutputTokenIterator`（`maxDraftTokens 127 / baseDraftTokens 15 / lookupContext = 完整提示`），没有用 `TokenIterator`；遇 EOS 停；每个 token 之间检查取消；结束后把缓存裁回提示末尾。prewarm = 加载 + 跑一句短转写（编译内核、系统提示预填进缓存），约 3–4 s。调用由 `ModelContainer.perform` 串行。`firstTokenMS` 是到第一个输出 token 的时间：MLX 惰性求值，预填无法与第一轮解码分开计时。
+  - `RollingComposer`（Velora，actor，用假 polisher 单测）：端点去掉标点空白后内容不变就跳过；新端点才取消在途一轮（新一轮先等旧一轮在轮间停下，polisher 不会并发）；松键 `commit(final)`：在途一轮恰好就是 final 则等它（"awaited"，不算被取代），已完成一轮覆盖 final 则直接用（"reused"），否则取消在途、以最新输出为草稿跑最后一轮（"regenerated"）。trace 记端点时刻、开始/取消/完成/失败数、final 来源与耗时。
+  - `StreamedTranscriptASREngine` + `SpeculativeComposeEngine`：把流式结果接回现有 `PipelineOrchestrator`。后者算规则地板，对模型输出做 hard-replace 热词（模型看的是原始转写），再过语种护栏与保真护栏；润色缺失/超时/被拒都回落到规则地板。journal、学习、粘贴上屏不变。
+- **App 集成**（`Apps/VeloraMac/MacSpeculativeDictation.swift` + `MacSystemInputController.swift`）：开关 `velora.speculativePolish.enabled`（默认开；开发者设置里可关回旧链路）。启动时后台加载 X-ASR 与 MLXDraftPolisher 并预热，期间不再预热 Ollama；两者都就绪后输入模式才走新链路，否则本次照旧走旧链路。录音开始建会话、接 16 kHz 帧；松键 `audioService.stop()` 送完尾帧后立即 `release()` 识别器，流水线里 `finish()` → `commit()`（4 s deadline，同旧 compose）。回落：模型缺失/加载中 → 旧链路；重采样出错或转写为空 → 旧链路（.caf 仍在）；commit 超时或出错 → 规则地板。翻译模式不变。
+- **诊断**：`VeloraDiagnostics dictate-replay <wav>... [--speed 1] [--no-draft]`，须用 xcodebuild 构建（见 MODULE_DEBUG_RUNBOOK）。原 `main.swift` 改名 `VeloraDiagnostics.swift`（多文件时 `main.swift` 会被当成顶层代码，与 `@main` 冲突）。
+
+回放验收（M4 Pro；论文 zh_real / en_real 各取 10 段，按文件名每 6 段取 1，17–93 s；实时推流，停说 350 ms 后松键；模型加载与预热不计；结果 `pocs/tuning/dictate-replay-s3.json`）：
+
+| | T_asr p50 / p90 | T4 p50 / p90（草稿） | T4 p50 / p90（无草稿） |
+|---|---|---|---|
+| 中文 10 段 | 46 / 80 ms | 959 / 1790 ms | 4449 / 7903 ms |
+| 英文 10 段 | 70 / 81 ms | 674 / 1084 ms | 6086 / 8224 ms |
+| 合计 20 段 | 70 / 81 ms | **827 / 1501 ms**（最大 2207） | 5779 / 8224 ms（最大 8837） |
+
+- 20 段的最后一轮都是 "regenerated"：松键补尾总会多出最后一个端点之后的文字，所以 T4 ≈ T_asr + 一轮带草稿的整段重生成。最后一轮输出中位 171 token，其中 89% 由草稿/提示查找直接接受；每段 4–21 次目标模型调用。T4 随输出长度增长，长段（300+ token）约 2 s。
+- 草稿开/关的转写 20/20 相同，润色 13/20 逐字相同，其余 7 段差在个别标点、数字写法（"12"/"十二"）或一两个短语：4-bit 量化下多 token 校验与逐 token 解码不逐位一致（§5 第一条风险，已实测）。
+- 2/20（英文）被现有保真护栏拒掉、回落规则地板：护栏把转写里的 "Uh-huh" 当成连字符标识符保护，而 v3.3 按规则删掉了这个口头禅。这是现有护栏的误报，改动会影响旧链路，留给 S4 评测一并处理。
+- 无草稿时长段 T4 超过 App 的 4 s deadline，会回落规则地板；带草稿时本批最大 2.2 s。
+
 ## 5. 已知风险
 
 | 风险 | 应对 |
