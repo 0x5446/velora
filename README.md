@@ -170,6 +170,7 @@ UI follows a small warm "tech-retro" design system (cream paper, ink text, clay 
 - [ ] Pluggable ASR/LLM engine matrix (MLX, llama.cpp server)
 - [ ] Per-app statistical style learning and explicit user overrides
 - [ ] Offline LoRA evaluation and opt-in rollout (no automatic online training)
+- [ ] Command mode: open questions and "explain this" run on the local model by default; a Settings option lets users route just these two request types to a cloud model they configure themselves (not in the current release)
 
 ## Contributing
 
