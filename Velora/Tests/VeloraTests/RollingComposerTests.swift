@@ -168,6 +168,14 @@ private func waitUntil(_ condition: @Sendable () async -> Bool) async {
     #expect(digest == "70669430004ba3d100746c804d6388cc")
 }
 
+@Test func v6UserMessageMatchesTrainingFormat() {
+    #expect(SpeculativePolishAssets.userMessage(transcript: "我们周一，不对，周二开会", format: .v6)
+        == "<mode>dictate</mode><lang>zh</lang>\n<transcript>我们周一，不对，周二开会</transcript>")
+    #expect(SpeculativePolishAssets.userMessage(transcript: "um see you Monday", format: .v6)
+        == "<mode>dictate</mode><lang>en</lang>\n<transcript>um see you Monday</transcript>")
+    #expect(SpeculativePolishAssets.languageTag(transcript: "打开 Xcode 的 build settings") == "zh")
+}
+
 @Test func userMessageMatchesTrainingFormat() {
     #expect(SpeculativePolishAssets.userMessage(transcript: "你好 world") == "<TRANSCRIPT>\n你好 world\n</TRANSCRIPT>")
 }

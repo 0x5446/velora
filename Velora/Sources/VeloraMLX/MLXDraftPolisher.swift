@@ -17,6 +17,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
     public struct Configuration: Sendable {
         public var modelDirectory: URL
         public var systemPrompt: String
+        public var format: SpeculativePolishAssets.PromptFormat = .v53
         public var maxTokens = 1_024
         /// Verification pass size: starts at `baseDraftTokens`, doubles while
         /// passes are fully accepted, capped at `maxDraftTokens` (S1 tuning).
@@ -34,10 +35,16 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         public static func resolvedDefault(
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> Configuration? {
-            guard let directory = SpeculativePolishAssets.resolvedModelDirectory(environment: environment),
-                  let prompt = try? SpeculativePolishAssets.systemPrompt() else {
+            guard let directory = SpeculativePolishAssets.resolvedModelDirectory(environment: environment) else {
                 return nil
             }
+            let format = SpeculativePolishAssets.promptFormat(modelDirectory: directory)
+            if format == .v6 {
+                var config = Configuration(modelDirectory: directory, systemPrompt: SpeculativePolishAssets.v6DictateSystemPrompt)
+                config.format = .v6
+                return config
+            }
+            guard let prompt = try? SpeculativePolishAssets.systemPrompt() else { return nil }
             return Configuration(modelDirectory: directory, systemPrompt: prompt)
         }
     }
@@ -63,6 +70,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         try Task.checkCancellation()
         let request = Request(
             systemPrompt: configuration.systemPrompt,
+            format: configuration.format,
             transcript: transcript,
             draft: draft ?? [],
             maxTokens: configuration.maxTokens,
@@ -79,6 +87,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
 
     private struct Request: Sendable {
         var systemPrompt: String
+        var format: SpeculativePolishAssets.PromptFormat
         var transcript: String
         var draft: [Int]
         var maxTokens: Int
@@ -123,7 +132,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         let prompt = try tokenizer.applyChatTemplate(
             messages: [
                 ["role": "system", "content": request.systemPrompt],
-                ["role": "user", "content": SpeculativePolishAssets.userMessage(transcript: request.transcript)],
+                ["role": "user", "content": SpeculativePolishAssets.userMessage(transcript: request.transcript, format: request.format)],
             ],
             tools: nil,
             additionalContext: ["enable_thinking": false]

@@ -28,6 +28,45 @@ public enum SpeculativePolishAssets {
         "<TRANSCRIPT>\n\(transcript)\n</TRANSCRIPT>"
     }
 
+    /// Prompt format the installed model was fine-tuned on. v5.3: v3.3 system prompt + TRANSCRIPT block.
+    /// v6 (speculative-dictation results/paper/v6-train-build.md, "SFT 输入格式"): one-line system prompt per mode +
+    /// `<mode>…</mode><lang>…</lang>` tags. A v6 model directory carries `velora_format.txt` containing `v6`.
+    public enum PromptFormat: String, Sendable { case v53, v6 }
+
+    public static func promptFormat(modelDirectory: URL) -> PromptFormat {
+        let marker = modelDirectory.appendingPathComponent("velora_format.txt")
+        let value = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value == "v6" ? .v6 : .v53
+    }
+
+    /// v6 dictate-mode system prompt (byte-identical to MODE_LINE["dictate"] in experiments/v6/sft_data.py).
+    public static let v6DictateSystemPrompt = "Rewrite the dictated speech transcript as clean written text: remove fillers, "
+        + "repetitions and false starts, apply the speaker's self-corrections, fix obvious recognition errors, keep the meaning, add nothing."
+
+    /// `zh` when Han characters make up at least 30% of the units (each Han character, each Latin word), else `en`.
+    /// Counting Latin words rather than letters keeps Chinese with English terms ("打开 Xcode 的 build settings") as `zh`.
+    public static func languageTag(transcript: String) -> String {
+        var han = 0, words = 0, inWord = false
+        for scalar in transcript.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(scalar.value) {
+                han += 1; inWord = false
+            } else if CharacterSet.letters.contains(scalar) {
+                if !inWord { words += 1; inWord = true }
+            } else {
+                inWord = false
+            }
+        }
+        let units = han + words
+        return units > 0 && Double(han) / Double(units) >= 0.3 ? "zh" : "en"
+    }
+
+    public static func userMessage(transcript: String, format: PromptFormat) -> String {
+        switch format {
+        case .v53: return userMessage(transcript: transcript)
+        case .v6: return "<mode>dictate</mode><lang>\(languageTag(transcript: transcript))</lang>\n<transcript>\(transcript)</transcript>"
+        }
+    }
+
     /// Locates the model like the other local engines: `VELORA_POLISH_MODEL_DIR`,
     /// else `Models/<modelName>` under `VELORA_SENSEVOICE_ROOT`, the current
     /// directory, or ~/workspace/velora. Nil when no complete model exists.
