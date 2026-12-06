@@ -1,0 +1,2273 @@
+{
+  "note": "S4 dictate-replay (VeloraDiagnostics Release, M4 Pro, 2026-12-06): same 20 paper wavs (10 zh_real + 10 en_real) as S3, real-time pace (--speed 1 --gap-ms 350), uncontended, v1.1-8bit MLX (group_size=64, 1.7 GB) with v6 one-line prompt and hyphenated-English guard fix.",
+  "metrics": {
+    "files": 20,
+    "model_load_and_prewarm_ms": 1916,
+    "t4_p50_ms": 489,
+    "t4_p90_ms": 667,
+    "t_asr_p50_ms": 72,
+    "t_asr_p90_ms": 84
+  },
+  "draft": [
+    {
+      "audio": "zh_ZH00000_000.wav",
+      "audioMS": 79073,
+      "guardWarnings": [],
+      "polished": "所以理解了交易，就理解了整个经济。大数据决定一切，还是说这个大数据？如果能决定一切，那就应该共享劳动力。虽然不能够直接大规模的移民，但是劳动力生产的产品可以出口。从最初的这个思路设计到技术方案，最后讲到这个国际安排。我们把价格的上涨称为通货膨胀，离开资本，远一点，不懂英文，不懂对外来往借债不过是提前消费，为了购买现在买不起的东西。你的支出必然超过收入这件事情其实很早之前，M F 和国际上很多研究机构都发出过警告。我们现在去卡利福尼亚，去旧金山，那个金门大桥。大家讨论要求人民银行把这个事儿管理起来。从九十年代早期的时候，几百亿美元这种储备变成几万亿美元储备。",
+      "t4MS": 380,
+      "tASRMS": 36,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2048,
+            "characters": 5,
+            "started": true
+          },
+          {
+            "atMS": 3988,
+            "characters": 15,
+            "started": true
+          },
+          {
+            "atMS": 4992,
+            "characters": 17,
+            "started": true
+          },
+          {
+            "atMS": 9376,
+            "characters": 31,
+            "started": true
+          },
+          {
+            "atMS": 9890,
+            "characters": 33,
+            "started": true
+          },
+          {
+            "atMS": 13180,
+            "characters": 54,
+            "started": true
+          },
+          {
+            "atMS": 20325,
+            "characters": 86,
+            "started": true
+          },
+          {
+            "atMS": 29578,
+            "characters": 120,
+            "started": true
+          },
+          {
+            "atMS": 33384,
+            "characters": 134,
+            "started": true
+          },
+          {
+            "atMS": 37179,
+            "characters": 142,
+            "started": true
+          },
+          {
+            "atMS": 39664,
+            "characters": 152,
+            "started": true
+          },
+          {
+            "atMS": 42081,
+            "characters": 161,
+            "started": true
+          },
+          {
+            "atMS": 51687,
+            "characters": 196,
+            "started": true
+          },
+          {
+            "atMS": 55987,
+            "characters": 211,
+            "started": true
+          },
+          {
+            "atMS": 60183,
+            "characters": 230,
+            "started": true
+          },
+          {
+            "atMS": 64989,
+            "characters": 254,
+            "started": true
+          },
+          {
+            "atMS": 72182,
+            "characters": 282,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 148,
+          "draftTokens": 146,
+          "firstTokenMS": 73.944167,
+          "outputTokens": 163,
+          "promptTokens": 274,
+          "reusedPrefixTokens": 243,
+          "targetCalls": 7,
+          "wallMS": 344.851833
+        },
+        "finalWallMS": 344,
+        "finished": 18,
+        "started": 18
+      },
+      "transcript": "所以理解了交易， 就理解了整个经济这个大数据决定一切， 还是说这个大数据呢？ 如果能决定一切， 那就应该共享劳动力虽然不能够直接大规模的移民， 但是劳动力生产的产品可以出口从最初的这个思路设计到技术方案， 最后讲到啊这个啊这个国际啊这个安排我们把价格的上涨称为通货膨胀离开资本， 离开技术远一点， 不懂英文， 不懂对外来往借债不过是提前消费， 为了购买现在买不起的东西， 你的支出必然超过收入这件事情其实很早之前， M F 和这个国际上很多研究机构都发出过警告我们现在去卡利福尼亚， 去旧金山， 那个金门大桥呃， 大家讨论呢要求人民银行进呃把这个事儿呢呃管理起来呢从九十年代早期的时候， 几百亿美元这种储备变成几万亿美元储备"
+    },
+    {
+      "audio": "zh_ZH00002_000.wav",
+      "audioMS": 56768,
+      "guardWarnings": [],
+      "polished": "不宣传人山人海的，宣传人更多了嘛，就不需要宣传一百年都修不完这些老朋友们，老姐们儿，老哥们儿们。其实我都已经解释过，他其实长那个样子。你会认为夏境是让孙悟空说了一句语重心长的话跟师傅说，师傅你不要难受人的意思，天地本不全，精确哪有齐全之理啊？就是文物部门，他可能是最真诚的，所有在家里想的东西都没做出来，因为去看了医生，人家说你这个脸就不能化妆了。我说可是我的工作就得化妆啊，我有思想，我有能力。他内心一定对艺术还有他的追求大字一篇。那如果说我不拍戏的话，这三年没怎么休息过。",
+      "t4MS": 489,
+      "tASRMS": 74,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2670,
+            "characters": 10,
+            "started": true
+          },
+          {
+            "atMS": 5583,
+            "characters": 28,
+            "started": true
+          },
+          {
+            "atMS": 7458,
+            "characters": 35,
+            "started": true
+          },
+          {
+            "atMS": 13290,
+            "characters": 60,
+            "started": true
+          },
+          {
+            "atMS": 16490,
+            "characters": 69,
+            "started": true
+          },
+          {
+            "atMS": 19986,
+            "characters": 83,
+            "started": true
+          },
+          {
+            "atMS": 28077,
+            "characters": 130,
+            "started": true
+          },
+          {
+            "atMS": 29587,
+            "characters": 135,
+            "started": true
+          },
+          {
+            "atMS": 30360,
+            "characters": 137,
+            "started": true
+          },
+          {
+            "atMS": 32360,
+            "characters": 141,
+            "started": true
+          },
+          {
+            "atMS": 34867,
+            "characters": 149,
+            "started": true
+          },
+          {
+            "atMS": 38582,
+            "characters": 163,
+            "started": true
+          },
+          {
+            "atMS": 43983,
+            "characters": 199,
+            "started": true
+          },
+          {
+            "atMS": 47288,
+            "characters": 211,
+            "started": true
+          },
+          {
+            "atMS": 50679,
+            "characters": 225,
+            "started": true
+          },
+          {
+            "atMS": 54880,
+            "characters": 240,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 137,
+          "draftTokens": 149,
+          "firstTokenMS": 82.650709,
+          "outputTokens": 158,
+          "promptTokens": 254,
+          "reusedPrefixTokens": 235,
+          "targetCalls": 11,
+          "wallMS": 415.53225
+        },
+        "finalWallMS": 415,
+        "finished": 17,
+        "started": 17
+      },
+      "transcript": "不宣传人海人山人海的在宣传那不人更多了嘛， 就不需要宣传一百年都修不完这些老兄弟们， 老朋友们， 老姐们儿， 老哥们儿们其实我都已经解释过他其实长那个样子， 你会认为夏境是让孙悟空说了一句语重心长的话跟师傅说， 师傅你不要难受人的意思， 天地本不全， 精确哪有齐全之理啊就是文物部门他可能是最真诚的所有在家里想的东西都没做出来因为去看了医生， 人家说你这个脸就不能化妆了。我说可是我的工作就得化妆啊我我有思想， 啊我有能力他内心一定对艺术还有他的追求大字一篇。那如果说我不拍戏的话这三年没怎么休息过"
+    },
+    {
+      "audio": "zh_ZH00004_000.wav",
+      "audioMS": 35198,
+      "guardWarnings": [],
+      "polished": "我特别佩服何老师这样的人，因为他是用一个人的长期主义女性连接人和人的能力，正在变成她们的财富基本盘。大家知道中国会经常出现那种物流爆发的高峰，比如双十一、双十二、六幺八之类的。如果你有一门穷亲戚，他说：“哎，我问你一个问题，假设你走在街上，突然内急，大家知道内急是什么意思啊？”",
+      "t4MS": 374,
+      "tASRMS": 72,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 3582,
+            "characters": 12,
+            "started": true
+          },
+          {
+            "atMS": 7354,
+            "characters": 25,
+            "started": true
+          },
+          {
+            "atMS": 8391,
+            "characters": 27,
+            "started": true
+          },
+          {
+            "atMS": 10367,
+            "characters": 35,
+            "started": true
+          },
+          {
+            "atMS": 11185,
+            "characters": 38,
+            "started": true
+          },
+          {
+            "atMS": 11791,
+            "characters": 39,
+            "started": true
+          },
+          {
+            "atMS": 12782,
+            "characters": 42,
+            "started": true
+          },
+          {
+            "atMS": 14562,
+            "characters": 47,
+            "started": true
+          },
+          {
+            "atMS": 22885,
+            "characters": 85,
+            "started": true
+          },
+          {
+            "atMS": 25673,
+            "characters": 93,
+            "started": true
+          },
+          {
+            "atMS": 26680,
+            "characters": 95,
+            "started": true
+          },
+          {
+            "atMS": 32384,
+            "characters": 119,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 69,
+          "draftTokens": 73,
+          "firstTokenMS": 68.5165,
+          "outputTokens": 85,
+          "promptTokens": 170,
+          "reusedPrefixTokens": 144,
+          "targetCalls": 8,
+          "wallMS": 301.707833
+        },
+        "finalWallMS": 301,
+        "finished": 13,
+        "started": 13
+      },
+      "transcript": "我特别佩服何老师这样的人因为他是用一个人的长期主义女性连接人和人的能力正在变成她们的财富基本盘大家知道中国会经常出现那种物流爆发的高峰， 比如双十一、双十二、六幺八之类的那如果你有一门穷亲戚他说， 哎， 我问你一个问题， 假设你走在街上，突然内急， 大家知道内急是什么意思啊"
+    },
+    {
+      "audio": "zh_ZH00006_000.wav",
+      "audioMS": 52925,
+      "guardWarnings": [],
+      "polished": "我醉了，后期有的是机会，没有必要为一时冲动而去乱了一整局的节奏。\n\n炸死了，这你好歹骂我两句啊。你骂我两句，我这良心过得去吗？这个小乔明显不是，就这个金身续，我一脸。\n\n铭文带错了，没事。这铭文这东西对我来说无所谓的，我觉得做面具很拖节奏，它不符合一个爆发应该有的那种特性。我又是一个技能，二技能开起来转圈圈，一技能砍一刀，沉默不丢斩杀，往后拉，别急。这波回手又是一个砍，不要急，开大。\n\n我一技能，我回手又是一个砍，往后拉。打不过，打不过，你等着，你路没了。",
+      "t4MS": 780,
+      "tASRMS": 71,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2088,
+            "characters": 5,
+            "started": true
+          },
+          {
+            "atMS": 6945,
+            "characters": 25,
+            "started": true
+          },
+          {
+            "atMS": 8866,
+            "characters": 33,
+            "started": true
+          },
+          {
+            "atMS": 9881,
+            "characters": 35,
+            "started": true
+          },
+          {
+            "atMS": 11226,
+            "characters": 39,
+            "started": true
+          },
+          {
+            "atMS": 15691,
+            "characters": 62,
+            "started": true
+          },
+          {
+            "atMS": 19489,
+            "characters": 82,
+            "started": true
+          },
+          {
+            "atMS": 23171,
+            "characters": 107,
+            "started": true
+          },
+          {
+            "atMS": 28992,
+            "characters": 135,
+            "started": true
+          },
+          {
+            "atMS": 37581,
+            "characters": 172,
+            "started": true
+          },
+          {
+            "atMS": 40089,
+            "characters": 180,
+            "started": true
+          },
+          {
+            "atMS": 40584,
+            "characters": 181,
+            "started": true
+          },
+          {
+            "atMS": 43469,
+            "characters": 195,
+            "started": true
+          },
+          {
+            "atMS": 44889,
+            "characters": 200,
+            "started": true
+          },
+          {
+            "atMS": 46755,
+            "characters": 208,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 110,
+          "draftTokens": 146,
+          "firstTokenMS": 80.511125,
+          "outputTokens": 161,
+          "promptTokens": 264,
+          "reusedPrefixTokens": 219,
+          "targetCalls": 14,
+          "wallMS": 709.001333
+        },
+        "finalWallMS": 709,
+        "finished": 16,
+        "started": 16
+      },
+      "transcript": "哎我醉了呀后期有的是机会， 没有必要为一时冲动而去乱了一整局的节奏哦哦炸死了这你好歹骂我两句啊， 你骂我两句我这良心过得去啊这个小乔明显不是， 就这个金身续我一脸。铭文带错了， 没事， 这铭文这东西对我来说无所谓的我觉得做面具很拖节奏， 它不符合一个爆发应该有的那种特性我又是一个技能， 二技能开起来转圈圈， 一技能砍一刀沉默不丢斩杀往后拉别急这波回手又是一个砍不要急开大， 我一技能我回手又是一个砍一个大， 我回手又是一个砍， 往后拉打不过打不过打不过， 你等着啊你等着你路没了你路没了， 我跟你说"
+    },
+    {
+      "audio": "zh_ZH00008_000.wav",
+      "audioMS": 90609,
+      "guardWarnings": [],
+      "polished": "金山楼阁园林寺的建筑到处都是员工的美景，进去看心情愉悦。最恶心的是，起初第一个上来问的人没拿书，但实际上我很痛苦地发现，许国璋这个人，他的英语怎么样？有效，非常有效，帮着虫子大忙。接下来上去说能不能说，说不到，因为没有学过。所以在基因程序的驱使下，凭着本能，我亲眼看过聋哑学校一个老师，他会好几种手语，他给一个中国哑巴和美国哑巴做翻译，政教合一的愚昧年代，前一半审了两个月，怎么出结果嘞？大学毕业了跑到外企去，辛苦一天就工作12小时，收入倒是不错，累得跟牛马一样，是吧？还是谈政治斗争的问题，是吧？吃饭是一个很大的学问，是吧？这两个东西是最最酷、最牛的东西，是吧？相应的要穿这个呢，老年人、成年人一看就特别生气，跑到学校有个心理变态，中年妇女坐教导主任，但是70多岁了，我们家里还有我父亲死亡看的，相对豁达也想开了，是吧？我们说那是我们国家神圣不可侵犯的领土，为什么呢？祖先有人在那儿立过几个失败，但是我注意到我的同行很多教个英语什么都不会，还挺傲的是吧？所以我就很奇怪，人家骂我，我就很拘促，因为骂的不对，骂没骂到点子上，是吧？估计出不来了，于是就判个无期。",
+      "t4MS": 649,
+      "tASRMS": 85,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1655,
+            "characters": 4,
+            "started": true
+          },
+          {
+            "atMS": 6978,
+            "characters": 28,
+            "started": true
+          },
+          {
+            "atMS": 12646,
+            "characters": 56,
+            "started": true
+          },
+          {
+            "atMS": 18927,
+            "characters": 87,
+            "started": true
+          },
+          {
+            "atMS": 23680,
+            "characters": 109,
+            "started": true
+          },
+          {
+            "atMS": 30975,
+            "characters": 150,
+            "started": true
+          },
+          {
+            "atMS": 38185,
+            "characters": 190,
+            "started": true
+          },
+          {
+            "atMS": 40567,
+            "characters": 204,
+            "started": true
+          },
+          {
+            "atMS": 49273,
+            "characters": 262,
+            "started": true
+          },
+          {
+            "atMS": 54066,
+            "characters": 288,
+            "started": true
+          },
+          {
+            "atMS": 64949,
+            "characters": 353,
+            "started": true
+          },
+          {
+            "atMS": 75946,
+            "characters": 425,
+            "started": true
+          },
+          {
+            "atMS": 82338,
+            "characters": 463,
+            "started": true
+          },
+          {
+            "atMS": 87547,
+            "characters": 491,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 302,
+          "draftTokens": 310,
+          "firstTokenMS": 67.660125,
+          "outputTokens": 325,
+          "promptTokens": 442,
+          "reusedPrefixTokens": 412,
+          "targetCalls": 11,
+          "wallMS": 563.981208
+        },
+        "finalWallMS": 564,
+        "finished": 15,
+        "started": 15
+      },
+      "transcript": "金山楼阁园林寺的建筑建筑到处都是员工的美景进去看心情愉悦最恶心的是起初第一个上来我教书以后第一个上来问的人没拿书但实际上我很痛苦的发现， 许国璋这个人， 他的英语怎么样我不说这不是无效吗？ 有效非常有效， 帮着虫子大忙接下来上去说能不能说， 说不到， 因为没有学过。所以在基因程序的驱使下， 凭着本能我亲眼看过聋哑学校一个老师， 他会好几种手语， 他给一个中国哑巴和美国哑巴做翻译政教合一的愚昧年代， 前一半审了两个月怎么出结果嘞？ 大学毕业了跑到外企去， 辛辛苦苦一天就工作十二个小时， 收入倒是不错， 累得跟牛马一样是吧还是谈政治斗争的问题是吧？ 吃饭是一个很大的学问是吧这两个东西是最最酷最牛的东西是吧？ 相应的要穿这个呢， 老年人成年人一看就特别生气， 跑到学校有个心理变态， 中年妇女坐教导主任，但是七十多了， 我们家里还有我父亲死亡看的相对豁达也想开了是吧？ 我们说那是我们国家神圣不可侵犯的领土， 为什么呢？ 祖先有人在那儿立过几个失败但是我注意到我的同行很多教个英语什么都不会， 还挺傲的是吧？ 所以我就很奇怪人家骂我我就很拘促， 因为骂的不对， 骂没骂到点子上是吧估计出不来了， 于是就判个无期， 结果人家就"
+    },
+    {
+      "audio": "zh_ZH00010_000.wav",
+      "audioMS": 38887,
+      "guardWarnings": [],
+      "polished": "我觉得在创业里面一定要有所为，有所不为。那更重要的是不为，就是你不做什么，其实是很重要的。这个我相信很多很多同事都试过不同的平台，你会发现，在行业里面的联防联控的话，我们其实可以做到，其实更稳健的创业者，我觉得会走得更远。\n\n第二个，我觉得总体来讲，其实更多要提高考虑你对员工的责任，对股东的责任。因为要考虑这么多点，所以其实本身创业者在做这件事情决策的时候，要兼听则明，一定不要设计一个",
+      "t4MS": 663,
+      "tASRMS": 53,
+      "trace": {
+        "cancelled": 1,
+        "endpoints": [
+          {
+            "atMS": 3980,
+            "characters": 18,
+            "started": true
+          },
+          {
+            "atMS": 8774,
+            "characters": 42,
+            "started": true
+          },
+          {
+            "atMS": 11186,
+            "characters": 51,
+            "started": true
+          },
+          {
+            "atMS": 15084,
+            "characters": 67,
+            "started": true
+          },
+          {
+            "atMS": 16074,
+            "characters": 69,
+            "started": true
+          },
+          {
+            "atMS": 18063,
+            "characters": 76,
+            "started": true
+          },
+          {
+            "atMS": 21781,
+            "characters": 92,
+            "started": true
+          },
+          {
+            "atMS": 27627,
+            "characters": 131,
+            "started": true
+          },
+          {
+            "atMS": 27919,
+            "characters": 132,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 65,
+          "draftTokens": 71,
+          "firstTokenMS": 88.869083,
+          "outputTokens": 109,
+          "promptTokens": 201,
+          "reusedPrefixTokens": 146,
+          "targetCalls": 12,
+          "wallMS": 609.809083
+        },
+        "finalWallMS": 609,
+        "finished": 9,
+        "started": 10
+      },
+      "transcript": "我觉得在创业里面一定要有所为有所不为那更重要的是不为， 就是你不做什么其实是很重要的这个我相信很多很多同事都试过不同的平台， 你会发现啊在行业里面的共同那个联防联控的话， 我们可以做到其实更稳健的创业者， 我觉得会走得更远。第二个呢， 我觉得总体来讲其实更多要提高考虑你对员工的责任， 对股东的责任呢。因为要考虑这么多点， 所以其实本身呃创业者在做这件事情决策的时候， 要兼听则明， 一定不要设计一个"
+    },
+    {
+      "audio": "zh_ZH00012_000.wav",
+      "audioMS": 63775,
+      "guardWarnings": [],
+      "polished": "我是一个有颜值的人吗？你会有很多的保研机会和保研资格。就是如果说你这个本科院校是二幺幺的话，那么你在保研的道路上，包括说你如果考研没有考上，涉及到了调剂的时候，想去得到这项服务的话，那么在咱们沪江网校的考研辅导班是有咱们这项服务的。那么咱们沪江网校是一个网校，很多人问我张老师网校和地面到底有什么差别。其实简单给大家说一下，就是网校它首先上课比较方便，湖南大学和东北大学，这三个学校呢是被列为了加上这三所原来的二幺幺是被列为了 B 类双一流高校。其他为 A 类双一流高校。那 A 类和 B 类呢，那在我定型了一个学校去报考，我定型了哪个学校去报考呢？有的家长和考生觉得说这种专业将来可能不好找工作，那么他带这个专业的学校，你在冲的时候就要想一想，你万一被调剂到了这个专业，你该怎么办？",
+      "t4MS": 619,
+      "tASRMS": 40,
+      "trace": {
+        "cancelled": 1,
+        "endpoints": [
+          {
+            "atMS": 1681,
+            "characters": 5,
+            "started": true
+          },
+          {
+            "atMS": 3085,
+            "characters": 10,
+            "started": true
+          },
+          {
+            "atMS": 5454,
+            "characters": 16,
+            "started": true
+          },
+          {
+            "atMS": 20876,
+            "characters": 112,
+            "started": true
+          },
+          {
+            "atMS": 28473,
+            "characters": 160,
+            "started": true
+          },
+          {
+            "atMS": 32486,
+            "characters": 187,
+            "started": true
+          },
+          {
+            "atMS": 46887,
+            "characters": 272,
+            "started": true
+          },
+          {
+            "atMS": 63580,
+            "characters": 372,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 183,
+          "draftTokens": 155,
+          "firstTokenMS": 30.17225,
+          "outputTokens": 216,
+          "promptTokens": 338,
+          "reusedPrefixTokens": 324,
+          "targetCalls": 15,
+          "wallMS": 578.166459
+        },
+        "finalWallMS": 578,
+        "finished": 8,
+        "started": 9
+      },
+      "transcript": "我是一个有颜值的人吗你会有很多的保研机会和保研资格。就是如果说你这个本科院校是二幺幺的话， 那么你在保研的道路上啊， 包括说你如果考研没有考上， 那涉及到了调剂的时候， 想去得到这项服务的话， 那么在咱们沪江网校的考研辅导班是有咱们这项服务的。那么咱们沪江网校呢是一个网校， 那么很多人问我张老师网校和地面到底有什么差别呃其实简单给大家说一下， 就是网校呢它首先上课比较方便湖南大学和东北大学， 那么这三个学校呢是被列为了啊， 加上这三所这个原来的二幺幺啊是被列为了 B 类双一流高校。那么其他呢为 A 类双一流高校。那 A 类和 B 类呢那在我定型了一个学校去报考， 那我定型了哪个学校去报考呢？ 那有的家长和考生觉得说这种专业将来可能不好找工作， 那么他带这个专业的学校， 你在冲的时候呢就要想一想， 你万一被调剂到了这个专业， 你该怎么办毕竟"
+    },
+    {
+      "audio": "zh_ZH00014_000.wav",
+      "audioMS": 57429,
+      "guardWarnings": [],
+      "polished": "就特别适合夏天吃。现在你知道为什么我当时不搭理他了吧？\n\n鱼油粉、老婆粉、姐姐粉，我的女粉很夸张。喜欢给我撒狗粮，鸡翅入味均匀，土豆绵软回干，让你欲罢不能。放弃升堂的相亲对象，那么大一个，自己让自己产生一种满足感。\n\n加一勺辣椒，一勺花椒粉，一勺豆瓣酱，一勺白糖，翻炒均匀，刮出刮白吃掉，残留果肉，削掉外皮，留下专治烦躁不安，口感非同寻常。\n\n下一个，黑椒牛仔骨加内群肉，再来点熟花生和葱蛋，翻炒均匀，直接装盘。\n\n所有的缘分都是巧合，感谢你们信任我，把我的当成朋友来和我分享。所以现在跟我一起去菜场吧。\n\n让皮皮虾本身就是很鲜的虾，所以那么大一只皮皮虾就特别特别鲜美，非常好吃。",
+      "t4MS": 545,
+      "tASRMS": 87,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 6081,
+            "characters": 26,
+            "started": true
+          },
+          {
+            "atMS": 10768,
+            "characters": 53,
+            "started": true
+          },
+          {
+            "atMS": 18485,
+            "characters": 86,
+            "started": true
+          },
+          {
+            "atMS": 21285,
+            "characters": 98,
+            "started": true
+          },
+          {
+            "atMS": 23776,
+            "characters": 110,
+            "started": true
+          },
+          {
+            "atMS": 29964,
+            "characters": 140,
+            "started": true
+          },
+          {
+            "atMS": 37287,
+            "characters": 173,
+            "started": true
+          },
+          {
+            "atMS": 40485,
+            "characters": 190,
+            "started": true
+          },
+          {
+            "atMS": 43874,
+            "characters": 205,
+            "started": true
+          },
+          {
+            "atMS": 45278,
+            "characters": 209,
+            "started": true
+          },
+          {
+            "atMS": 52584,
+            "characters": 253,
+            "started": true
+          },
+          {
+            "atMS": 54970,
+            "characters": 265,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 178,
+          "draftTokens": 188,
+          "firstTokenMS": 84.022875,
+          "outputTokens": 204,
+          "promptTokens": 307,
+          "reusedPrefixTokens": 276,
+          "targetCalls": 10,
+          "wallMS": 458.660209
+        },
+        "finalWallMS": 458,
+        "finished": 13,
+        "started": 13
+      },
+      "transcript": "就特别适合夏天吃。现在你知道为什么我当时不搭理他了吧鱼油粉老婆粉姐姐粉， 我的女粉很夸张， 喜欢给我撒狗粮鸡翅入味均匀， 土豆绵软回干， 让你欲罢不能， 放弃升堂的相亲对象忘记切了， 那么大一个，自己让自己产生一种满足感加一勺辣椒入一勺花椒粉， 一勺豆瓣酱， 一勺白糖， 翻炒均匀刮出刮白吃掉残留果肉， 削掉外皮， 留下专治烦躁不安口感非同寻常的好， 下一个， 黑椒牛仔骨加内群肉再来点熟花生和葱蛋， 翻炒均匀直接装盘所有的缘分都是巧合， 感谢你们信任我， 把我当成朋友来和我分享。所以现在跟我一起去菜场吧让皮皮虾本身就是很鲜的虾所以那么大一只皮皮虾就特别特别鲜美， 非常好吃。"
+    },
+    {
+      "audio": "zh_ZH00016_000.wav",
+      "audioMS": 80961,
+      "guardWarnings": [],
+      "polished": "你要是干得好呢，全家都指着我，一人挣钱吃饭。实不相瞒，沧州渡口，你的愿望不是回归大自然吗？\n\n假如你看我有点累，就请你给我倒碗水。大人，这是相信咱们哥俩。\n\n来，张鹤伦他们都来了吗？不是一回事吗？如今王爷又抬举我一回。怎么呢？走过三里叫桃花店，你先等一会儿。\n\n六岁就爱上了他的表妹，也喜欢你。哟，怎么个意外？这是个大肥区。就是自己亲戚，郁亲王保举啊。这是我侄女婿张广泰，列位，他是单纯。但是您也知道，他是在妓院成长起来的。\n\n谁来了？小丫鬟菊花，我就不进去了。这么长时间了，你还不知道我吗？没问题。过两天咱家来一人。哎呦，广泰你真诚啊。罢了，我没看错人。你真是个好样的。",
+      "t4MS": 650,
+      "tASRMS": 83,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2581,
+            "characters": 8,
+            "started": true
+          },
+          {
+            "atMS": 5464,
+            "characters": 20,
+            "started": true
+          },
+          {
+            "atMS": 7392,
+            "characters": 24,
+            "started": true
+          },
+          {
+            "atMS": 8881,
+            "characters": 26,
+            "started": true
+          },
+          {
+            "atMS": 9243,
+            "characters": 27,
+            "started": true
+          },
+          {
+            "atMS": 9854,
+            "characters": 28,
+            "started": true
+          },
+          {
+            "atMS": 13282,
+            "characters": 41,
+            "started": true
+          },
+          {
+            "atMS": 15075,
+            "characters": 45,
+            "started": true
+          },
+          {
+            "atMS": 15681,
+            "characters": 46,
+            "started": true
+          },
+          {
+            "atMS": 16476,
+            "characters": 48,
+            "started": true
+          },
+          {
+            "atMS": 17087,
+            "characters": 49,
+            "started": true
+          },
+          {
+            "atMS": 18888,
+            "characters": 52,
+            "started": true
+          },
+          {
+            "atMS": 19887,
+            "characters": 54,
+            "started": true
+          },
+          {
+            "atMS": 20787,
+            "characters": 57,
+            "started": true
+          },
+          {
+            "atMS": 22895,
+            "characters": 59,
+            "started": true
+          },
+          {
+            "atMS": 23168,
+            "characters": 60,
+            "started": true
+          },
+          {
+            "atMS": 23687,
+            "characters": 61,
+            "started": true
+          },
+          {
+            "atMS": 25215,
+            "characters": 67,
+            "started": true
+          },
+          {
+            "atMS": 30424,
+            "characters": 95,
+            "started": true
+          },
+          {
+            "atMS": 30880,
+            "characters": 96,
+            "started": true
+          },
+          {
+            "atMS": 34262,
+            "characters": 109,
+            "started": true
+          },
+          {
+            "atMS": 36288,
+            "characters": 112,
+            "started": true
+          },
+          {
+            "atMS": 36681,
+            "characters": 113,
+            "started": true
+          },
+          {
+            "atMS": 37249,
+            "characters": 114,
+            "started": true
+          },
+          {
+            "atMS": 38084,
+            "characters": 116,
+            "started": true
+          },
+          {
+            "atMS": 39079,
+            "characters": 117,
+            "started": true
+          },
+          {
+            "atMS": 39678,
+            "characters": 118,
+            "started": true
+          },
+          {
+            "atMS": 41483,
+            "characters": 125,
+            "started": true
+          },
+          {
+            "atMS": 44428,
+            "characters": 135,
+            "started": true
+          },
+          {
+            "atMS": 47233,
+            "characters": 143,
+            "started": true
+          },
+          {
+            "atMS": 48782,
+            "characters": 151,
+            "started": true
+          },
+          {
+            "atMS": 51159,
+            "characters": 165,
+            "started": true
+          },
+          {
+            "atMS": 54479,
+            "characters": 179,
+            "started": true
+          },
+          {
+            "atMS": 60683,
+            "characters": 212,
+            "started": true
+          },
+          {
+            "atMS": 63685,
+            "characters": 220,
+            "started": true
+          },
+          {
+            "atMS": 64480,
+            "characters": 222,
+            "started": true
+          },
+          {
+            "atMS": 66485,
+            "characters": 229,
+            "started": true
+          },
+          {
+            "atMS": 70792,
+            "characters": 252,
+            "started": true
+          },
+          {
+            "atMS": 73281,
+            "characters": 260,
+            "started": true
+          },
+          {
+            "atMS": 77497,
+            "characters": 273,
+            "started": true
+          },
+          {
+            "atMS": 79381,
+            "characters": 278,
+            "started": true
+          },
+          {
+            "atMS": 79968,
+            "characters": 279,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 175,
+          "draftTokens": 202,
+          "firstTokenMS": 42.900916,
+          "outputTokens": 207,
+          "promptTokens": 297,
+          "reusedPrefixTokens": 280,
+          "targetCalls": 14,
+          "wallMS": 567.040166
+        },
+        "finalWallMS": 567,
+        "finished": 43,
+        "started": 43
+      },
+      "transcript": "你要是干得好呢，全家都指着我一人挣钱吃饭实不相瞒沧州渡口你的愿望不是回归大自然吗？假如你看我有点累就请你给我倒碗水大人这是相信咱们哥俩对对， 来， 张鹤伦他们都来了吗？ 不是一回事吗？ 现如今王爷又抬举我一回。怎么呢？走过三里叫桃花店呐你先等一会儿啊六岁就爱上了他的表妹哦， 也喜欢你。哟， 怎么个意外这是个大肥区， 就是自己亲戚郁亲王保举啊， 这是我侄女婿张广泰， 列位， 他是单纯， 但是您也知道， 他是在妓院成长起来的谁来了？ 小丫鬟菊花我就不进去了啊这么长时间了， 你还不知道我吗？ 啊， 没问题过两天咱家来一人哎呦， 广泰你真诚啊。罢了我没看错人你真是个好样的"
+    },
+    {
+      "audio": "zh_ZH00018_000.wav",
+      "audioMS": 25976,
+      "guardWarnings": [],
+      "polished": "妈妈，你在哪儿啊？你买的所有东西要在这里付钱。\n\n乔治想拍一张照片迷路，卫星导航坏了。两条腿跪在冰面上，先抬起一只脚，那我们的露营就没意义了。在家也能看电视。纳维尔会告诉我们的，你们快睡觉吧。",
+      "t4MS": 332,
+      "tASRMS": 73,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2562,
+            "characters": 7,
+            "started": true
+          },
+          {
+            "atMS": 6386,
+            "characters": 21,
+            "started": true
+          },
+          {
+            "atMS": 8878,
+            "characters": 29,
+            "started": true
+          },
+          {
+            "atMS": 12688,
+            "characters": 40,
+            "started": true
+          },
+          {
+            "atMS": 14590,
+            "characters": 45,
+            "started": true
+          },
+          {
+            "atMS": 15940,
+            "characters": 50,
+            "started": true
+          },
+          {
+            "atMS": 18366,
+            "characters": 56,
+            "started": true
+          },
+          {
+            "atMS": 21289,
+            "characters": 67,
+            "started": true
+          },
+          {
+            "atMS": 25256,
+            "characters": 84,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 44,
+          "draftTokens": 56,
+          "firstTokenMS": 43.454541,
+          "outputTokens": 62,
+          "promptTokens": 137,
+          "reusedPrefixTokens": 120,
+          "targetCalls": 6,
+          "wallMS": 259.371041
+        },
+        "finalWallMS": 259,
+        "finished": 10,
+        "started": 10
+      },
+      "transcript": "妈妈你在哪儿啊你买的所有东西要在这里付钱。乔治想拍一张照片迷路， 卫星导航坏掉了然后两条腿跪在冰面上先抬起一只脚那我们的露营就没意义了在家也能看电视。纳维尔会告诉我们的你们快睡觉吧。"
+    },
+    {
+      "audio": "en_000.wav",
+      "audioMS": 21108,
+      "guardWarnings": [],
+      "polished": "Rabbits are darling. That would be fun if you could get them trained. Otherwise they're pretty smelly. I don't want to, I don't want this to be a unilateral conversation, but yes, we do.",
+      "t4MS": 176,
+      "tASRMS": 70,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 3083,
+            "characters": 23,
+            "started": true
+          },
+          {
+            "atMS": 8890,
+            "characters": 113,
+            "started": true
+          },
+          {
+            "atMS": 9887,
+            "characters": 119,
+            "started": true
+          },
+          {
+            "atMS": 10887,
+            "characters": 125,
+            "started": true
+          },
+          {
+            "atMS": 12287,
+            "characters": 138,
+            "started": true
+          },
+          {
+            "atMS": 17993,
+            "characters": 231,
+            "started": true
+          },
+          {
+            "atMS": 18989,
+            "characters": 242,
+            "started": true
+          },
+          {
+            "atMS": 19391,
+            "characters": 255,
+            "started": true
+          },
+          {
+            "atMS": 20880,
+            "characters": 259,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 43,
+          "draftTokens": 48,
+          "firstTokenMS": 41.765333,
+          "outputTokens": 47,
+          "promptTokens": 145,
+          "reusedPrefixTokens": 128,
+          "targetCalls": 3,
+          "wallMS": 105.935791
+        },
+        "finalWallMS": 105,
+        "finished": 10,
+        "started": 10
+      },
+      "transcript": "Yeah, well, rabbits are darling. That would be fun if you could get them trained. Otherwise they're pretty smelly Well, McNew New and Lara I guess is leaving. One of them is leaving. Well, I don't want to, I don't want this to be a unilateral conversation but yes, we do."
+    },
+    {
+      "audio": "en_006.wav",
+      "audioMS": 60939,
+      "guardWarnings": [],
+      "polished": "I guess it came on after something we used to watch: \"Plano\" beginning to experience the kinds of things that are more common in the urban era. I like all kinds. I like different things about each one of them. The attitude of the staff, as you said, is really very important. Do you feel as though there should be more transgressions that would be enforceable by capital punishment? But it's the fact that I have enough of a cushion in the bank so that when they come, I can pay them in full. That's really strange. I was wondering why we had somebody from Maryland. I was saying, God, do we have a TI in Maryland? Because that's the nuts and bolts of the law and that's what I like. And you don't have to put up with all the BS that the lawyers have to",
+      "t4MS": 385,
+      "tASRMS": 76,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1670,
+            "characters": 9,
+            "started": true
+          },
+          {
+            "atMS": 5490,
+            "characters": 53,
+            "started": true
+          },
+          {
+            "atMS": 14091,
+            "characters": 179,
+            "started": true
+          },
+          {
+            "atMS": 18484,
+            "characters": 217,
+            "started": true
+          },
+          {
+            "atMS": 24190,
+            "characters": 307,
+            "started": true
+          },
+          {
+            "atMS": 24675,
+            "characters": 314,
+            "started": true
+          },
+          {
+            "atMS": 26097,
+            "characters": 334,
+            "started": true
+          },
+          {
+            "atMS": 28085,
+            "characters": 359,
+            "started": true
+          },
+          {
+            "atMS": 28969,
+            "characters": 375,
+            "started": true
+          },
+          {
+            "atMS": 29586,
+            "characters": 377,
+            "started": true
+          },
+          {
+            "atMS": 29973,
+            "characters": 382,
+            "started": true
+          },
+          {
+            "atMS": 30884,
+            "characters": 389,
+            "started": true
+          },
+          {
+            "atMS": 37572,
+            "characters": 489,
+            "started": true
+          },
+          {
+            "atMS": 40089,
+            "characters": 526,
+            "started": true
+          },
+          {
+            "atMS": 47178,
+            "characters": 638,
+            "started": true
+          },
+          {
+            "atMS": 50174,
+            "characters": 686,
+            "started": true
+          },
+          {
+            "atMS": 53573,
+            "characters": 741,
+            "started": true
+          },
+          {
+            "atMS": 53977,
+            "characters": 744,
+            "started": true
+          },
+          {
+            "atMS": 58390,
+            "characters": 812,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 164,
+          "draftTokens": 157,
+          "firstTokenMS": 84.756708,
+          "outputTokens": 174,
+          "promptTokens": 282,
+          "reusedPrefixTokens": 251,
+          "targetCalls": 6,
+          "wallMS": 309.3025
+        },
+        "finalWallMS": 309,
+        "finished": 20,
+        "started": 20
+      },
+      "transcript": "I I guess it came on after something we used to watch Is Plano beginning to experience the the kinds of things that are more common in the metropolitan, you know, in the urban era Uh, I I like all kinds. I like I like different things about each one of them. Uh the the attitude of the staff, as you said is really very very important Do do you feel as though there should be a more uh was or more uh you might say transgressions that would be enforceable by uh by uh uh capital punishment But it's the fact that I have enough of a of a cushion in the bank so that when they come I can pay them in full. So that that's really strange. I I was wondering why we had somebody from Maryland though. I was saying, God, do we have a TI in Maryland or because that's the nuts and boots of the law and that's what I like And you don't have to put up with all the B S that the lawyers have to"
+    },
+    {
+      "audio": "en_012.wav",
+      "audioMS": 28968,
+      "guardWarnings": [],
+      "polished": "I'm afraid it's not going to last me that long, and I hope it does too. Well, I thought it was funny that they kept pushing the 386 SX even though the price difference is about $10. I've got a bachelor's in electrical engineering, so I'm not hugely advanced in any of that stuff, but it is hard once they get that age. I mean, their friends are the most important thing there is.",
+      "t4MS": 356,
+      "tASRMS": 45,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 3585,
+            "characters": 46,
+            "started": true
+          },
+          {
+            "atMS": 5090,
+            "characters": 65,
+            "started": true
+          },
+          {
+            "atMS": 5477,
+            "characters": 69,
+            "started": true
+          },
+          {
+            "atMS": 11787,
+            "characters": 174,
+            "started": true
+          },
+          {
+            "atMS": 14085,
+            "characters": 212,
+            "started": true
+          },
+          {
+            "atMS": 17483,
+            "characters": 260,
+            "started": true
+          },
+          {
+            "atMS": 18027,
+            "characters": 263,
+            "started": true
+          },
+          {
+            "atMS": 18984,
+            "characters": 275,
+            "started": true
+          },
+          {
+            "atMS": 22385,
+            "characters": 326,
+            "started": true
+          },
+          {
+            "atMS": 23279,
+            "characters": 330,
+            "started": true
+          },
+          {
+            "atMS": 23682,
+            "characters": 334,
+            "started": true
+          },
+          {
+            "atMS": 24683,
+            "characters": 345,
+            "started": true
+          },
+          {
+            "atMS": 26044,
+            "characters": 368,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 76,
+          "draftTokens": 83,
+          "firstTokenMS": 77.646125,
+          "outputTokens": 93,
+          "promptTokens": 173,
+          "reusedPrefixTokens": 148,
+          "targetCalls": 6,
+          "wallMS": 311.679708
+        },
+        "finalWallMS": 311,
+        "finished": 14,
+        "started": 14
+      },
+      "transcript": "I'm afraid it's not going to last me that long And I hope it does too Uh-huh. Well, I thought it was funny that they kept pushing the three eighty six S X even though the the price difference is about ten dollars I've got a bachelor's in electrical engineering so and I'm not like a hugely advanced degree or any of that stuff But but it is hard once they get that age I mean, their friends are the most important thing there is"
+    },
+    {
+      "audio": "en_018.wav",
+      "audioMS": 69131,
+      "guardWarnings": [],
+      "polished": "Yeah, but you know, I'm sure you're familiar with that living here, because I think I read it in college or had to write it in high school or college, but I don't remember it. No, I never keep a budget. My budget, I guess, is spent as little as possible. \n\nThere's only a few that I like to watch routinely. You have a lot of vacation areas you can go to, then, are we paying too much in taxes and are we getting what we pay for? What's your opinion? Escape, but it's beautiful. It's eastern hardwood forest. There are a lot of pine trees, but it's mostly oaks. He didn't mind having people bumped off for certain things, you know. I've gone out and had a beer at lunchtime, but not to access in any case. Considering you moved here from California, I guess the rain for the past few weeks has been different than what you have down there.",
+      "t4MS": 443,
+      "tASRMS": 57,
+      "trace": {
+        "cancelled": 1,
+        "endpoints": [
+          {
+            "atMS": 3991,
+            "characters": 57,
+            "started": true
+          },
+          {
+            "atMS": 4486,
+            "characters": 64,
+            "started": true
+          },
+          {
+            "atMS": 5089,
+            "characters": 69,
+            "started": true
+          },
+          {
+            "atMS": 7484,
+            "characters": 93,
+            "started": true
+          },
+          {
+            "atMS": 13186,
+            "characters": 181,
+            "started": true
+          },
+          {
+            "atMS": 19882,
+            "characters": 269,
+            "started": true
+          },
+          {
+            "atMS": 20391,
+            "characters": 272,
+            "started": true
+          },
+          {
+            "atMS": 21787,
+            "characters": 300,
+            "started": true
+          },
+          {
+            "atMS": 23780,
+            "characters": 316,
+            "started": true
+          },
+          {
+            "atMS": 31984,
+            "characters": 447,
+            "started": true
+          },
+          {
+            "atMS": 32335,
+            "characters": 452,
+            "started": true
+          },
+          {
+            "atMS": 35281,
+            "characters": 488,
+            "started": true
+          },
+          {
+            "atMS": 36786,
+            "characters": 507,
+            "started": true
+          },
+          {
+            "atMS": 40575,
+            "characters": 551,
+            "started": true
+          },
+          {
+            "atMS": 45783,
+            "characters": 627,
+            "started": true
+          },
+          {
+            "atMS": 49178,
+            "characters": 679,
+            "started": true
+          },
+          {
+            "atMS": 49540,
+            "characters": 683,
+            "started": true
+          },
+          {
+            "atMS": 50063,
+            "characters": 688,
+            "started": true
+          },
+          {
+            "atMS": 55959,
+            "characters": 787,
+            "started": true
+          },
+          {
+            "atMS": 58272,
+            "characters": 820,
+            "started": true
+          },
+          {
+            "atMS": 60788,
+            "characters": 859,
+            "started": true
+          },
+          {
+            "atMS": 65988,
+            "characters": 940,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 185,
+          "draftTokens": 193,
+          "firstTokenMS": 79.665208,
+          "outputTokens": 201,
+          "promptTokens": 324,
+          "reusedPrefixTokens": 295,
+          "targetCalls": 10,
+          "wallMS": 385.931
+        },
+        "finalWallMS": 385,
+        "finished": 22,
+        "started": 23
+      },
+      "transcript": "Yeah it, but you know, I'm sure you're familiar with that living here Yeah, because I I think I was I think I read it in college or had to write it read it in high school or college but I don't remember it. No, I I never keep a budget. My budget are philosophy, I guess is spent as little as possible And uh you know there's so there's only a few that I that I like to watch routinely. Well, you have you have a lot of vacation areas you can go to then Are are we paying too much in taxes and are we getting what we pay for? What's your opinion? Yeah, escape. But it's beautiful. It's you know, it's eastern hardwood, uh forest There are a lot of pine trees, but it's mostly oaks and yeah he was pretty pretty much a, he didn't mind having people bumped off for certain things, you know. You know, I've I've gone out and had a had a beer at lunchtime, but not to access in any case. Well, considering you moved here from California, I guess the rain for the past few weeks has been different than what you have down there"
+    },
+    {
+      "audio": "en_024.wav",
+      "audioMS": 44975,
+      "guardWarnings": [],
+      "polished": "I guess what they call a story and a half because it's not a full two-story. But she enjoys it, she likes keeping track of all that stuff, and that's sort of related to her field a little bit. I've always liked that.\n\nWe don't have much yard, but I built a small deck in the back. Right now I'm a student, and campus housing does not even allow for that. That is kind of what happened with ours. That is why we have not had one in a long time with the HPAN that we have: the older kids love playing board games and that kind of thing, but the young kids don't understand it.",
+      "t4MS": 490,
+      "tASRMS": 79,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1187,
+            "characters": 2,
+            "started": true
+          },
+          {
+            "atMS": 4588,
+            "characters": 57,
+            "started": true
+          },
+          {
+            "atMS": 6878,
+            "characters": 91,
+            "started": true
+          },
+          {
+            "atMS": 11789,
+            "characters": 156,
+            "started": true
+          },
+          {
+            "atMS": 12787,
+            "characters": 166,
+            "started": true
+          },
+          {
+            "atMS": 13184,
+            "characters": 171,
+            "started": true
+          },
+          {
+            "atMS": 20371,
+            "characters": 264,
+            "started": true
+          },
+          {
+            "atMS": 25571,
+            "characters": 343,
+            "started": true
+          },
+          {
+            "atMS": 27160,
+            "characters": 357,
+            "started": true
+          },
+          {
+            "atMS": 27587,
+            "characters": 361,
+            "started": true
+          },
+          {
+            "atMS": 29980,
+            "characters": 413,
+            "started": true
+          },
+          {
+            "atMS": 30357,
+            "characters": 418,
+            "started": true
+          },
+          {
+            "atMS": 37686,
+            "characters": 517,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 111,
+          "draftTokens": 109,
+          "firstTokenMS": 70.250417,
+          "outputTokens": 137,
+          "promptTokens": 239,
+          "reusedPrefixTokens": 193,
+          "targetCalls": 10,
+          "wallMS": 411.310833
+        },
+        "finalWallMS": 411,
+        "finished": 14,
+        "started": 14
+      },
+      "transcript": "Uh and it's uh, I guess what they call a story and a half because it's not a full two story But but she enjoys it, she likes keeping track of all that stuff And uh so that s sort of related to her field a little bit. Yeah, I I've always liked that. The you know, I we don't have much yard, but I built a small deck in the back. Well, right now I'm a student and campus housing does not even allowed thinking about that Yeah, see, that is kind of what happened with ours. That is why we have not had one in a long time With the HPAN that we have, you know, like the older kids love playing board games and that kind of thing, but the young kids don't understand it"
+    },
+    {
+      "audio": "en_030.wav",
+      "audioMS": 89532,
+      "guardWarnings": [],
+      "polished": "Tell me, what are some of the things that you did with your children when they were growing up?\n\nWe have advent calendars too. From the time that they came, you know, to... \n\nI go to a campus of the University of Maryland that is just less than a mile from my house. I'm actually in Baltimore. You could say I'm in Baltimore. Just that, you know, you don't feel guilty when you eat that cake after dinner. \n\nRDRD jackets. The team like the Raiders and the Caps. Her cookbook and she talks about catering and you know she goes into all that and the different types of parties, you know, different types of food. \n\nWe're given a good bit of flexibility in what we do. We can kind of pursue our own interest in terms of the research areas that we study. In case you ever need to bail out, they've gotten to the point that where they don't weigh very much and the suffering materials on the pets is so good. \n\nI just noticed it. I'm in other cities like that, it's a nicopa element in Kenne. That's why I like to work a couple of days. I think it gives me a break. \n\nIn the next year or so, you see so many instances where he'll mimic something that you've done and you see everything I'm doing, he's learning from.",
+      "t4MS": 692,
+      "tASRMS": 71,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 2642,
+            "characters": 13,
+            "started": true
+          },
+          {
+            "atMS": 6474,
+            "characters": 99,
+            "started": true
+          },
+          {
+            "atMS": 8768,
+            "characters": 132,
+            "started": true
+          },
+          {
+            "atMS": 11281,
+            "characters": 172,
+            "started": true
+          },
+          {
+            "atMS": 11690,
+            "characters": 175,
+            "started": true
+          },
+          {
+            "atMS": 13144,
+            "characters": 189,
+            "started": true
+          },
+          {
+            "atMS": 18482,
+            "characters": 272,
+            "started": true
+          },
+          {
+            "atMS": 22280,
+            "characters": 336,
+            "started": true
+          },
+          {
+            "atMS": 27089,
+            "characters": 415,
+            "started": true
+          },
+          {
+            "atMS": 28090,
+            "characters": 421,
+            "started": true
+          },
+          {
+            "atMS": 32477,
+            "characters": 477,
+            "started": true
+          },
+          {
+            "atMS": 37281,
+            "characters": 554,
+            "started": true
+          },
+          {
+            "atMS": 38076,
+            "characters": 568,
+            "started": true
+          },
+          {
+            "atMS": 40068,
+            "characters": 598,
+            "started": true
+          },
+          {
+            "atMS": 43480,
+            "characters": 663,
+            "started": true
+          },
+          {
+            "atMS": 47742,
+            "characters": 733,
+            "started": true
+          },
+          {
+            "atMS": 52987,
+            "characters": 817,
+            "started": true
+          },
+          {
+            "atMS": 55477,
+            "characters": 846,
+            "started": true
+          },
+          {
+            "atMS": 57791,
+            "characters": 880,
+            "started": true
+          },
+          {
+            "atMS": 62083,
+            "characters": 955,
+            "started": true
+          },
+          {
+            "atMS": 62660,
+            "characters": 959,
+            "started": true
+          },
+          {
+            "atMS": 63090,
+            "characters": 963,
+            "started": true
+          },
+          {
+            "atMS": 66489,
+            "characters": 1011,
+            "started": true
+          },
+          {
+            "atMS": 74082,
+            "characters": 1120,
+            "started": true
+          },
+          {
+            "atMS": 78972,
+            "characters": 1179,
+            "started": true
+          },
+          {
+            "atMS": 81854,
+            "characters": 1218,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 257,
+          "draftTokens": 247,
+          "firstTokenMS": 73.884583,
+          "outputTokens": 284,
+          "promptTokens": 400,
+          "reusedPrefixTokens": 352,
+          "targetCalls": 13,
+          "wallMS": 621.208083
+        },
+        "finalWallMS": 621,
+        "finished": 27,
+        "started": 27
+      },
+      "transcript": "Yes. Tell me, what are some of the things that you did with your children when they were growing up And we have advent calendars too from the time that they came, you know, to And I go to a a campus of the University of Maryland that is just less than a mile from my house So I I'm actually in Baltimore. You could say I'm in Baltimore. Just that, you know, you don't feel guilty when you eat that cake after dinner Right R D R D jackets. The team like the Raiders and the Caps Her cookbook and she talks about catering and uh you know she goes into goes into all that and the different types of uh uh different types of parties, you know, different types of food Um and we're given, you know, a good bit of flexibility in what we do We can kind of pursue our own interest in terms of the research areas that we study You know, in case, you know, in case you ever need to bail out you know they've gotten to the point that where they don't weigh very much and the suffering materials on the pets is so good. No, I just I noticed it. Ioa and other cities like that, it's a nicopa element in Kenne. That's why I like to to work a couple of days. I think it's uh it gives me a break Well, you know, in the next year or so you see so many instances where, you know, he'll mimics something that you've done and you see, you know, everything I'm doing, he's learning from"
+    },
+    {
+      "audio": "en_036.wav",
+      "audioMS": 74706,
+      "guardWarnings": [],
+      "polished": "Because stories look very different when you hear different parts of the truth. \n\nI thought the people drove me crazy first of all, but then I just thought the food was overpriced for what it was. \n\nYou go down, 30. It doesn't have the cooty view or the sedandi view squareness. It never really has. It's always had its own unique look. \n\nI guess I'm supposed to be all for switching to the metric system, but I sense that it's not going to happen anytime soon. \n\nI drove a tractor, helped them beat that sort of thing. Right now, I think this Memphis, they're trying to get the teams. You've got like hot sauce and taco meat and barbecue and you know bacon and all that good stuff. \n\nHow do people in Texas do? If Dallas, Houston, and San Antonio? Do you, for example, like San Antonio and Dallas? \n\nNo, I think exercise is extremely important and I do exercise on a regular basis. But when it comes to what kind of sentence you're going to lay down, I think that they should",
+      "t4MS": 435,
+      "tASRMS": 84,
+      "trace": {
+        "cancelled": 1,
+        "endpoints": [
+          {
+            "atMS": 6079,
+            "characters": 90,
+            "started": true
+          },
+          {
+            "atMS": 7990,
+            "characters": 120,
+            "started": true
+          },
+          {
+            "atMS": 10280,
+            "characters": 159,
+            "started": true
+          },
+          {
+            "atMS": 15990,
+            "characters": 241,
+            "started": true
+          },
+          {
+            "atMS": 18967,
+            "characters": 265,
+            "started": true
+          },
+          {
+            "atMS": 20383,
+            "characters": 289,
+            "started": true
+          },
+          {
+            "atMS": 26070,
+            "characters": 362,
+            "started": true
+          },
+          {
+            "atMS": 27181,
+            "characters": 382,
+            "started": true
+          },
+          {
+            "atMS": 29477,
+            "characters": 418,
+            "started": true
+          },
+          {
+            "atMS": 30485,
+            "characters": 423,
+            "started": true
+          },
+          {
+            "atMS": 38085,
+            "characters": 551,
+            "started": true
+          },
+          {
+            "atMS": 38589,
+            "characters": 555,
+            "started": true
+          },
+          {
+            "atMS": 41978,
+            "characters": 597,
+            "started": true
+          },
+          {
+            "atMS": 42334,
+            "characters": 602,
+            "started": true
+          },
+          {
+            "atMS": 44014,
+            "characters": 625,
+            "started": true
+          },
+          {
+            "atMS": 54080,
+            "characters": 784,
+            "started": true
+          },
+          {
+            "atMS": 55435,
+            "characters": 804,
+            "started": true
+          },
+          {
+            "atMS": 61179,
+            "characters": 892,
+            "started": true
+          },
+          {
+            "atMS": 63087,
+            "characters": 915,
+            "started": true
+          },
+          {
+            "atMS": 69877,
+            "characters": 1002,
+            "started": true
+          },
+          {
+            "atMS": 70858,
+            "characters": 1006,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 222,
+          "draftTokens": 209,
+          "firstTokenMS": 84.767667,
+          "outputTokens": 230,
+          "promptTokens": 333,
+          "reusedPrefixTokens": 298,
+          "targetCalls": 6,
+          "wallMS": 350.768292
+        },
+        "finalWallMS": 350,
+        "finished": 21,
+        "started": 22
+      },
+      "transcript": "The because stories look very different when you hear different parts of the of the truth. See, I when I went, I thought the people drove me crazy first of all But then I just thought the food was overpriced for what it was. No, you go down, I uh you uh you go down Um, yeah, thirty thirty You know, it doesn't have the cooty view or the sedandi view squareness. It never really has It's always had its own unique look Okay uh I guess I'm supposed to be all for switching to the metric system, but uh I sense that it's not going to happen anytime soon But I, you know, drove a tractor, helped them beat and that sort of thing Uh right now I think this Memphis, they're they're trying to get the teams. I mean you've got like hot sauce and taco meat and barbecue and you know bacon and all that good stuff How do people in Texas do if Dallas, Houston and San Antonio? Do you, for example, like San Antonio and Dallas But no, I think exercise is extremely important and I I do exercise on a regular basis But when it comes to what kind of sentence you're going to lay down, I think that uh that they should"
+    },
+    {
+      "audio": "en_042.wav",
+      "audioMS": 52399,
+      "guardWarnings": [],
+      "polished": "She was just really attached to it, but it's unfortunate. But now I've got another one. \n\nIf there are some people who don't agree, then there must be at least a reasonable doubt for some people. They would pay for an alcohol, but they don't always pay for drug rehabilitation. And they had to learn all about each other basically in a weekend. You knew what was going to happen, of course. \n\nWell, that's another problem. I think they're really correct: the judicial system you have to get a lawyer out of it. I like watching that kind of thing. Have you ever heard of her? She's not rock, but I haven't heard her. That's one of the things that we do: we try to educate everyone.",
+      "t4MS": 562,
+      "tASRMS": 73,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1264,
+            "characters": 7,
+            "started": true
+          },
+          {
+            "atMS": 1521,
+            "characters": 12,
+            "started": true
+          },
+          {
+            "atMS": 3191,
+            "characters": 34,
+            "started": true
+          },
+          {
+            "atMS": 3586,
+            "characters": 38,
+            "started": true
+          },
+          {
+            "atMS": 6887,
+            "characters": 88,
+            "started": true
+          },
+          {
+            "atMS": 7491,
+            "characters": 91,
+            "started": true
+          },
+          {
+            "atMS": 8466,
+            "characters": 95,
+            "started": true
+          },
+          {
+            "atMS": 17090,
+            "characters": 228,
+            "started": true
+          },
+          {
+            "atMS": 22794,
+            "characters": 309,
+            "started": true
+          },
+          {
+            "atMS": 24787,
+            "characters": 313,
+            "started": true
+          },
+          {
+            "atMS": 25589,
+            "characters": 321,
+            "started": true
+          },
+          {
+            "atMS": 28091,
+            "characters": 365,
+            "started": true
+          },
+          {
+            "atMS": 29487,
+            "characters": 383,
+            "started": true
+          },
+          {
+            "atMS": 30988,
+            "characters": 397,
+            "started": true
+          },
+          {
+            "atMS": 33289,
+            "characters": 442,
+            "started": true
+          },
+          {
+            "atMS": 35789,
+            "characters": 477,
+            "started": true
+          },
+          {
+            "atMS": 38089,
+            "characters": 528,
+            "started": true
+          },
+          {
+            "atMS": 40470,
+            "characters": 564,
+            "started": true
+          },
+          {
+            "atMS": 43988,
+            "characters": 605,
+            "started": true
+          },
+          {
+            "atMS": 44884,
+            "characters": 619,
+            "started": true
+          },
+          {
+            "atMS": 49167,
+            "characters": 673,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 130,
+          "draftTokens": 143,
+          "firstTokenMS": 81.96125,
+          "outputTokens": 158,
+          "promptTokens": 246,
+          "reusedPrefixTokens": 218,
+          "targetCalls": 12,
+          "wallMS": 488.737333
+        },
+        "finalWallMS": 488,
+        "finished": 22,
+        "started": 22
+      },
+      "transcript": "She was just really attached to it but um it's unfortunate. But now I've got another one so But if there are some people who don't agree, uh then there must be seems to be there must be at least a reasonable dupt for some people They would pay for an alcohol, but they don't always pay for drug rehabilitation And um they had to learn all about each other basically in a in a weekend And uh it was you knew what was going to happen, of course Yeah, well, that's another problem I think they're really correct the judicial system you have to get a lawyers out of it I like watching that kind of thing. It's have you ever heard of her? She's not rock, but I haven't heard her That's one of the things that we do. We try to educate everyone"
+    },
+    {
+      "audio": "en_048.wav",
+      "audioMS": 77899,
+      "guardWarnings": [],
+      "polished": "They're a lot different, but I like the other ones because at the time, they were really futuristic. Do you think that, for whatever taxes we do pay, we are getting value for it? But even in Georgia, that's the attitude for the most part: if I work and pay my dues, you work and pay your dues, and we get along just fine. But we really truly did pay a fortune. I mean, we were paying about $500 a week for two children.\n\nAt what point, well, about a close about $500 a week for two children. Hi, okay, what now? What particularly what kind of music do you like? They went through engineering companies and we are communications. I work in a communications company. I think they did a pretty good job, but they didn't follow it exactly. But they did give it, you know, do it justice. I don't, we just don't have the room to store all that much. I don't want to be running down there every week. I know, and we're continually putting into those, each month, how much we're going to need, and then we know the month that we're going to have enough to get that particle item.",
+      "t4MS": 667,
+      "tASRMS": 64,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1690,
+            "characters": 5,
+            "started": true
+          },
+          {
+            "atMS": 3591,
+            "characters": 37,
+            "started": true
+          },
+          {
+            "atMS": 7479,
+            "characters": 111,
+            "started": true
+          },
+          {
+            "atMS": 15691,
+            "characters": 234,
+            "started": true
+          },
+          {
+            "atMS": 18861,
+            "characters": 293,
+            "started": true
+          },
+          {
+            "atMS": 30033,
+            "characters": 445,
+            "started": true
+          },
+          {
+            "atMS": 32368,
+            "characters": 478,
+            "started": true
+          },
+          {
+            "atMS": 35283,
+            "characters": 537,
+            "started": true
+          },
+          {
+            "atMS": 38186,
+            "characters": 550,
+            "started": true
+          },
+          {
+            "atMS": 38686,
+            "characters": 555,
+            "started": true
+          },
+          {
+            "atMS": 40086,
+            "characters": 567,
+            "started": true
+          },
+          {
+            "atMS": 42948,
+            "characters": 624,
+            "started": true
+          },
+          {
+            "atMS": 44780,
+            "characters": 627,
+            "started": true
+          },
+          {
+            "atMS": 51691,
+            "characters": 739,
+            "started": true
+          },
+          {
+            "atMS": 54091,
+            "characters": 781,
+            "started": true
+          },
+          {
+            "atMS": 54955,
+            "characters": 785,
+            "started": true
+          },
+          {
+            "atMS": 55390,
+            "characters": 790,
+            "started": true
+          },
+          {
+            "atMS": 60267,
+            "characters": 862,
+            "started": true
+          },
+          {
+            "atMS": 67427,
+            "characters": 985,
+            "started": true
+          },
+          {
+            "atMS": 68486,
+            "characters": 992,
+            "started": true
+          },
+          {
+            "atMS": 69863,
+            "characters": 999,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 222,
+          "draftTokens": 216,
+          "firstTokenMS": 74.069666,
+          "outputTokens": 257,
+          "promptTokens": 346,
+          "reusedPrefixTokens": 297,
+          "targetCalls": 15,
+          "wallMS": 602.437541
+        },
+        "finalWallMS": 602,
+        "finished": 22,
+        "started": 22
+      },
+      "transcript": "Well, they're they're a lot different but I like I like the other ones because at the time, you know, they were really futuristic, you know. Uh-huh. Do you think that uh for whatever taxes we do pay that uh we are getting value for it But even in Georgia, that's the attitude for the most part If I work and pay my dues, you work and pay your dues and we get along just fine. But we did, we really truly did pay a fortune. I mean, we were paying At what point, well, about about a close about five hundred dollars a week for two children Hi, um okay, what now uh what particularly particularly what kind of music do you like Uh they they went through engineering companies and uh we are communications. I I work in a communications company That's I think they did a pretty good job but they didn't follow it exactly. But they did give it, you know, do it justice Uh I don't, we just don't have the room to store all that much, you know, I don't want to be running down there every week I know And uh and we're continually putting into those you know each month how much we're going to need and then we know the month that we're going to have enough to get that particle item"
+    },
+    {
+      "audio": "en_054.wav",
+      "audioMS": 73597,
+      "guardWarnings": [],
+      "polished": "Yep, and then I had probably lived the last 11 years in Massachusetts. I think that probably would be a good program. I think probably two years is too long. But that's pretty much everything I've worked with, and I've become so accustomed to it that it's second nature. And I couldn't believe when I walked in the door on my first day and here's the audit department of this huge holding company, sharing a HP ragged writer. I think they're doing their duty, but I think if they're going to come out and cue somebody else, then they deserve it. You wouldn't even dare put these little emblems in the window thing, chow in this room in case of fire, you know. Have you seen those? Any of us, the taxpayer, any good to have him sitting around for months and years? Well, I was with TI until January. I left TI in January hoping to strike out and find a job where I could make some money. It begins to make you wonder why we didn't go ahead and go on in and finish the job while we were in there. There's a point of overcue, but somewhere in, you've got to find an even line.",
+      "t4MS": 360,
+      "tASRMS": 74,
+      "trace": {
+        "cancelled": 0,
+        "endpoints": [
+          {
+            "atMS": 1148,
+            "characters": 3,
+            "started": true
+          },
+          {
+            "atMS": 2683,
+            "characters": 18,
+            "started": true
+          },
+          {
+            "atMS": 3167,
+            "characters": 27,
+            "started": true
+          },
+          {
+            "atMS": 8385,
+            "characters": 118,
+            "started": true
+          },
+          {
+            "atMS": 13299,
+            "characters": 184,
+            "started": true
+          },
+          {
+            "atMS": 14581,
+            "characters": 207,
+            "started": true
+          },
+          {
+            "atMS": 15972,
+            "characters": 235,
+            "started": true
+          },
+          {
+            "atMS": 20387,
+            "characters": 301,
+            "started": true
+          },
+          {
+            "atMS": 27080,
+            "characters": 432,
+            "started": true
+          },
+          {
+            "atMS": 30025,
+            "characters": 460,
+            "started": true
+          },
+          {
+            "atMS": 37270,
+            "characters": 587,
+            "started": true
+          },
+          {
+            "atMS": 44869,
+            "characters": 726,
+            "started": true
+          },
+          {
+            "atMS": 46275,
+            "characters": 746,
+            "started": true
+          },
+          {
+            "atMS": 48763,
+            "characters": 756,
+            "started": true
+          },
+          {
+            "atMS": 52485,
+            "characters": 827,
+            "started": true
+          },
+          {
+            "atMS": 65975,
+            "characters": 1027,
+            "started": true
+          },
+          {
+            "atMS": 72286,
+            "characters": 1123,
+            "started": true
+          }
+        ],
+        "failed": 0,
+        "finalSource": "regenerated",
+        "finalStats": {
+          "acceptedDraftTokens": 246,
+          "draftTokens": 240,
+          "firstTokenMS": 76.04525,
+          "outputTokens": 251,
+          "promptTokens": 350,
+          "reusedPrefixTokens": 327,
+          "targetCalls": 5,
+          "wallMS": 286.569167
+        },
+        "finalWallMS": 286,
+        "finished": 18,
+        "started": 18
+      },
+      "transcript": "Yep and then I had probably lived the last eleven years in Massachusetts. So, you know. Yeah, I think that it probably would be a a good program. I think probably two years is too long But that's pretty much everything I've worked with and um I've become so accustomed to it that uh it's second nature And I couldn't believe when I walked in the door on my first day and here's the audit department of this this huge holding company sharing a H P ragged writer I mean, I think they're doing their duty, but I think if they're going to come out and cue somebody else, then they deserve it Yeah, you wouldn't even dare put these signs in the wind, little emblems in the window thing, chow in this room in case of fire, you know. Have you seen those Any of us the taxpayer, any good to have him sitting around for months and years Well, I I was with T I until January. I uh I left T I in January hoping to strike out and find a job where I could make some money. Yeah, it begins to make you wonder why we didn't go ahead and go on in and finish the job while we were in there. I mean, there's a point of overcue, but somewhere in, you've got to find an even line"
+    }
+  ]
+}
