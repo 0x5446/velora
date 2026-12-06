@@ -94,7 +94,7 @@ struct NoDraftPolisher: DraftPolisher {
 /// Models load and the polisher prewarms once, before the first file, like
 /// the app at launch; the KV cache persists across files as across dictations.
 func dictateReplayReport(arguments: [String], options: DiagnosticOptions) async throws -> DiagnosticReport {
-    let flags: Set<String> = ["--no-draft", "--quiet"]
+    let flags: Set<String> = ["--no-draft", "--no-prompt-lookup", "--quiet"]
     var paths: [String] = []
     var index = 0
     while index < arguments.count {
@@ -121,10 +121,19 @@ func dictateReplayReport(arguments: [String], options: DiagnosticOptions) async 
     if let directory = options.optionalValue("--polish-model-dir") {
         environment["VELORA_POLISH_MODEL_DIR"] = directory
     }
-    guard let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(environment: environment) else {
+    guard var polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(environment: environment) else {
         throw PipelineError.localModelUnavailable(
             "polish_model_missing: set VELORA_POLISH_MODEL_DIR or install Models/\(SpeculativePolishAssets.modelName)"
         )
+    }
+    if let baseDraft = options.optionalValue("--base-draft-tokens").flatMap(Int.init), baseDraft > 0 {
+        polishConfiguration.baseDraftTokens = baseDraft
+    }
+    if let maxDraft = options.optionalValue("--max-draft-tokens").flatMap(Int.init), maxDraft > 0 {
+        polishConfiguration.maxDraftTokens = maxDraft
+    }
+    if !useDraft || options.flag("--no-prompt-lookup") {
+        polishConfiguration.enablePromptLookup = false
     }
 
     let loadStart = Date()

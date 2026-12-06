@@ -23,6 +23,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         /// passes are fully accepted, capped at `maxDraftTokens` (S1 tuning).
         public var maxDraftTokens = 127
         public var baseDraftTokens = 15
+        public var enablePromptLookup = true
         public var gpuCacheLimitBytes = 2 << 30
 
         public init(modelDirectory: URL, systemPrompt: String) {
@@ -43,6 +44,10 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             if format == .v6 {
                 var config = Configuration(modelDirectory: directory, systemPrompt: SpeculativePolishAssets.v6DictateSystemPrompt)
                 config.format = .v6
+                // v6 uses a ~280-token prompt (10x shorter than v5.3's ~2,870),
+                // so verifying a large draft prefix in 1-2 passes beats ramping from 15.
+                config.baseDraftTokens = 127
+                config.maxDraftTokens = 255
                 return config
             }
             guard let prompt = try? SpeculativePolishAssets.systemPrompt() else { return nil }
@@ -71,7 +76,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         try await runGeneration(
             systemPrompt: configuration.systemPrompt,
             userMessage: SpeculativePolishAssets.userMessage(transcript: transcript, format: configuration.format),
-            draft: draft ?? []
+            draft: draft ?? [],
+            usePromptLookup: configuration.enablePromptLookup
         )
     }
 
@@ -87,7 +93,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 sourceLanguage: sourceLanguage,
                 targetLanguage: targetLanguage
             ),
-            draft: []
+            draft: [],
+            usePromptLookup: false
         )
     }
 
@@ -97,6 +104,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         guard configuration.format == .v6 else {
             throw PipelineError.unsupportedMode("v6_model_required_for_mlx_command")
         }
+        let hasSelection = !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let raw = try await runGeneration(
             systemPrompt: SpeculativePolishAssets.v6CommandSystemPrompt,
             userMessage: SpeculativePolishAssets.commandUserMessage(
@@ -104,11 +112,12 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 instruction: instruction,
                 language: language
             ),
-            draft: []
+            draft: [],
+            usePromptLookup: configuration.enablePromptLookup && hasSelection
         )
         let parsed = CommandOutputParser.parse(
             raw.text,
-            selectionIsEmpty: selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            selectionIsEmpty: !hasSelection
         )
         return CommandResult(
             delivery: parsed.delivery,
@@ -120,13 +129,19 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
 
     // MARK: - Private
 
-    private func runGeneration(systemPrompt: String, userMessage: String, draft: [Int]) async throws -> PolishResult {
+    private func runGeneration(
+        systemPrompt: String,
+        userMessage: String,
+        draft: [Int],
+        usePromptLookup: Bool
+    ) async throws -> PolishResult {
         let container = try await loadedContainer()
         try Task.checkCancellation()
         let request = Request(
             systemPrompt: systemPrompt,
             userMessage: userMessage,
             draft: draft,
+            usePromptLookup: usePromptLookup,
             maxTokens: configuration.maxTokens,
             maxDraftTokens: configuration.maxDraftTokens,
             baseDraftTokens: configuration.baseDraftTokens
@@ -141,6 +156,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         var systemPrompt: String
         var userMessage: String
         var draft: [Int]
+        var usePromptLookup: Bool
         var maxTokens: Int
         var maxDraftTokens: Int
         var baseDraftTokens: Int
@@ -221,7 +237,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             }
         }
 
-        if request.draft.isEmpty {
+        if request.draft.isEmpty && !request.usePromptLookup {
             var iterator = try TokenIterator(input: input, model: context.model, cache: cache, parameters: parameters)
             prefilled = true
             try drain(&iterator)
