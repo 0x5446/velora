@@ -238,3 +238,71 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
         _ = try await StreamedTranscriptASREngine(transcript: "  ").transcribe(ASRRequest(audioPath: nil, sourceLanguage: "zh"))
     }
 }
+
+@Test func v6TranslateAndCommandPromptFormatsMatchTrainingContract() {
+    #expect(
+        SpeculativePolishAssets.translateUserMessage(
+            text: "我们周二开会。",
+            sourceLanguage: "zh",
+            targetLanguage: "en"
+        ) == "<mode>translate</mode><lang>zh</lang><target>en</target>\n<text>我们周二开会。</text>"
+    )
+    #expect(
+        SpeculativePolishAssets.translateUserMessage(
+            text: "We meet on Tuesday.",
+            sourceLanguage: "auto",
+            targetLanguage: "zh-CN"
+        ) == "<mode>translate</mode><lang>en</lang><target>zh</target>\n<text>We meet on Tuesday.</text>"
+    )
+    #expect(
+        SpeculativePolishAssets.commandUserMessage(
+            selection: "We will meet on Monday.",
+            instruction: "um make this more formal"
+        ) == "<mode>command</mode><lang>en</lang>\n<selection>We will meet on Monday.</selection>\n<instruction>um make this more formal</instruction>"
+    )
+    #expect(
+        SpeculativePolishAssets.commandUserMessage(
+            selection: "",
+            instruction: "帮我写一封请假邮件"
+        ) == "<mode>command</mode><lang>zh</lang>\n<selection></selection>\n<instruction>帮我写一封请假邮件</instruction>"
+    )
+}
+
+@Test func commandOutputParserExtractsDeliveryAndHandlesFallback() {
+    let replaced = CommandOutputParser.parse(
+        "<think></think><delivery>replace</delivery>\nWe shall convene on Monday.",
+        selectionIsEmpty: false
+    )
+    #expect(replaced.delivery == .replace)
+    #expect(replaced.text == "We shall convene on Monday.")
+
+    let notified = CommandOutputParser.parse(
+        "<delivery>notify</delivery>\n这是指投机解码。",
+        selectionIsEmpty: false
+    )
+    #expect(notified.delivery == .notify)
+    #expect(notified.text == "这是指投机解码。")
+
+    let untaggedWithSelection = CommandOutputParser.parse("Rewritten text.", selectionIsEmpty: false)
+    #expect(untaggedWithSelection.delivery == .replace)
+    #expect(untaggedWithSelection.text == "Rewritten text.")
+
+    let untaggedWithoutSelection = CommandOutputParser.parse("Drafted text.", selectionIsEmpty: true)
+    #expect(untaggedWithoutSelection.delivery == .insert)
+    #expect(untaggedWithoutSelection.text == "Drafted text.")
+}
+
+@Test func speculativeComposeSupportsTwoStepTranslateSourcePolish() async throws {
+    let engine = SpeculativeComposeEngine(polishedText: "明天上午十点开会。")
+    let request = ComposeRequest(
+        text: "嗯明天上午十点开会",
+        mode: .translate,
+        sourceLanguage: "zh",
+        targetLanguage: "en",
+        context: ContextSnapshot(appBundle: "test", nearbyText: "", mode: .translate)
+    )
+    let result = try await engine.compose(request)
+    #expect(result.polishedText == "明天上午十点开会。")
+    #expect(result.targetText == nil)
+    #expect(result.warnings.isEmpty)
+}

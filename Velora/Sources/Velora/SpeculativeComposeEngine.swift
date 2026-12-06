@@ -57,8 +57,8 @@ public struct SpeculativeComposeEngine: TextIntelligenceEngine {
 
     public func compose(_ request: ComposeRequest) async throws -> ComposeResult {
         var baseline = try await ruleEngine.compose(request)
-        guard request.mode == .input else {
-            baseline.warnings.append("speculative_polish_input_only")
+        guard request.mode == .input || request.mode == .translate else {
+            baseline.warnings.append("speculative_polish_unsupported_mode")
             return baseline
         }
         let raw = PolishOutputCleanup.clean(polishedText ?? "")

@@ -1219,12 +1219,44 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
                 while let last = literal.last, ".,;:!?，。；：！？".contains(last) {
                     literal.removeLast()
                 }
-                if !literal.isEmpty, seen.insert(literal).inserted {
+                if !literal.isEmpty,
+                   !Self.isPlainHyphenatedEnglishWord(literal),
+                   seen.insert(literal).inserted {
                     result.append(literal)
                 }
             }
         }
         return result
+    }
+
+    /// Plain English hyphenated words and vocal fillers (`Uh-huh`, `mm-hmm`,
+    /// `real-time`, `twenty-five`, `follow-up`) are not opaque technical
+    /// literals; protecting them rejects valid filler deletion or number
+    /// normalization. CLI flags (`--dry-run`), paths, dotted/underscored
+    /// identifiers, versions (`gpt-4`, `v2-beta`), acronyms (`SHA-256`), and
+    /// mixed-case codes (`en-US`, `fooBar-baz`) do not match this check and
+    /// stay protected.
+    private static func isPlainHyphenatedEnglishWord(_ literal: String) -> Bool {
+        guard literal.contains("-") else {
+            return false
+        }
+        let segments = literal.split(separator: "-", omittingEmptySubsequences: false)
+        guard segments.count >= 2 else {
+            return false
+        }
+        for (index, segment) in segments.enumerated() {
+            guard !segment.isEmpty else {
+                return false
+            }
+            for (charIndex, scalar) in segment.unicodeScalars.enumerated() {
+                let isLower = (0x61...0x7A).contains(scalar.value)
+                let isInitialCapital = index == 0 && charIndex == 0 && (0x41...0x5A).contains(scalar.value)
+                if !isLower && !isInitialCapital {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     static func containsSelfRepairSignal(_ text: String) -> Bool {

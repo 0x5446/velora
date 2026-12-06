@@ -110,13 +110,15 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         self?.dictationController.toggleRecordingFromHotKey()
                     case .translate:
                         self?.dictationController.toggleTranslationFromHotKey()
+                    case .command:
+                        self?.dictationController.toggleCommandFromHotKey()
                     }
                 }
             }
             if let conflict = MacHotKeyConflictDetector.functionKeyConflict(for: preferences) {
                 dictationController.updateStatus(conflict.statusLine)
             } else {
-                dictationController.updateStatus("ready hotkey=\(preferences.capture.rawValue) translate=\(preferences.translate.rawValue)")
+                dictationController.updateStatus("ready hotkey=\(preferences.capture.rawValue) translate=\(preferences.translate.rawValue) command=\(preferences.command.rawValue)")
             }
         } catch {
             dictationController.updateStatus("hotkey_error=\(error)")
@@ -149,6 +151,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             menu.addItem(menuItem("开始听写（\(hotKeys.captureDisplayName)）", #selector(toggleRecording)))
             menu.addItem(menuItem("开始翻译（\(hotKeys.translateDisplayName)）", #selector(toggleTranslation)))
+            menu.addItem(menuItem("语音指令（\(hotKeys.commandDisplayName)）", #selector(toggleCommand)))
         }
 
         menu.addItem(.separator())
@@ -205,6 +208,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleTranslation() {
         Task { @MainActor in
             dictationController.toggleTranslationFromHotKey()
+        }
+    }
+
+    @objc private func toggleCommand() {
+        Task { @MainActor in
+            dictationController.toggleCommandFromHotKey()
         }
     }
 
@@ -297,6 +306,17 @@ final class MacDictationController {
             self?.retranslatePendingReview()
         }
     )
+    private lazy var commandResultPanel = MacCommandResultPanelController(
+        onCopy: { [weak self] text in
+            self?.copyCommandResult(text)
+        },
+        onInsert: { [weak self] text in
+            self?.insertCommandResult(text)
+        },
+        onDismiss: { [weak self] in
+            self?.dismissCommandResult()
+        }
+    )
     private var isRecording = false {
         didSet {
             guard oldValue != isRecording else {
@@ -308,6 +328,8 @@ final class MacDictationController {
     private var currentClipStartedAt: Date?
     private var activeSettings: VeloraRuntimeSettings?
     private var pendingReview: MacPendingTranslationReview?
+    private var pendingCommandResult: MacPendingCommandResult?
+    private var translationStepTask: Task<Void, Never>?
     private var recordingStartTask: Task<Void, Never>?
     private var pipelineTask: Task<Void, Never>?
     private var pipelineGeneration = 0
@@ -317,8 +339,12 @@ final class MacDictationController {
     private var undoMonitor: Any?
     private var undoWatchExpiry: Task<Void, Never>?
     private var contextPrepTask: Task<MacPreparedPipelineContext?, Never>?
-    /// Speculative-path session of the current recording (input mode only).
+    /// Speculative-path session of the current recording (input & two-step translate).
     private var speculativeSession: MacSpeculativeSession?
+    /// Active command-mode session (streaming X-ASR + v6 command runner).
+    private var commandSession: MacCommandSession?
+    /// Target app captured when command recording starts (selection stays in this app).
+    private var commandTarget: MacInsertionTarget?
     /// Persistent hotword memory (Phase 2). Seeded once from the demo term
     /// set, then grows from the correction journal. Nil only if the store
     /// cannot open — we then fall back to the in-memory demo terms.
@@ -372,8 +398,10 @@ final class MacDictationController {
         escapeEventTap.invalidate()
         recordingStartTask?.cancel()
         pipelineTask?.cancel()
+        translationStepTask?.cancel()
         contextPrepTask?.cancel()
         detachSpeculativeSession()?.cancel()
+        detachCommandSession()?.cancel()
         stopUndoWatch()
         postInsertObserver.invalidate()
     }
@@ -427,8 +455,27 @@ final class MacDictationController {
         startRecording()
     }
 
+    func toggleCommandFromHotKey() {
+        if pendingCommandResult != nil {
+            dismissCommandResult()
+            return
+        }
+
+        if isRecording {
+            stopAndRunPipeline()
+            return
+        }
+
+        startCommandRecording()
+    }
+
     @discardableResult
     func cancelActiveFlow() -> Bool {
+        if pendingCommandResult != nil {
+            dismissCommandResult()
+            return true
+        }
+
         if pendingReview != nil {
             cancelPendingReview()
             return true
@@ -528,6 +575,14 @@ final class MacDictationController {
         return session
     }
 
+    private func detachCommandSession() -> MacCommandSession? {
+        let session = commandSession
+        commandSession = nil
+        commandTarget = nil
+        audioService.setSpeechFrameHandler(nil)
+        return session
+    }
+
     func insertProbeText() {
         let text = "\(MacProductCopy.name) app insert probe \(Int(Date().timeIntervalSince1970))"
         let outcome = MacPasteboardInserter.insert(text)
@@ -605,8 +660,11 @@ final class MacDictationController {
         let insertText = reviewPanel.editedText(for: selection)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !insertText.isEmpty else {
+            let title = (selection == .target && reviewPanel.isAwaitingInitialTranslation)
+                ? "译文仍在生成中"
+                : "内容为空，未上屏"
             floatingPanel.show(
-                MacFloatingStatus(phase: .error, title: "内容为空，未上屏", detail: "", startedAt: nil)
+                MacFloatingStatus(phase: .error, title: title, detail: "", startedAt: nil)
             )
             return
         }
@@ -624,6 +682,8 @@ final class MacDictationController {
             )
         }
 
+        translationStepTask?.cancel()
+        translationStepTask = nil
         pendingReview = nil
         reviewPanel.hide()
         refreshEscapeCancellationState()
@@ -718,6 +778,8 @@ final class MacDictationController {
         if let audioRef = review.audioRef {
             MacAudioClipVault.remove(reference: audioRef)
         }
+        translationStepTask?.cancel()
+        translationStepTask = nil
         pendingReview = nil
         reviewPanel.hide()
         refreshEscapeCancellationState()
@@ -752,6 +814,7 @@ final class MacDictationController {
 
     private func refreshEscapeCancellationState() {
         let enabled = pendingReview != nil
+            || pendingCommandResult != nil
             || isRecording
             || recordingStartTask != nil
             || pipelineTask != nil
@@ -771,6 +834,7 @@ final class MacDictationController {
             try? FileManager.default.removeItem(at: clip.url)
         }
         detachSpeculativeSession()?.cancel()
+        detachCommandSession()?.cancel()
         refreshEscapeCancellationState()
         floatingPanel.show(
             MacFloatingStatus(
@@ -799,15 +863,24 @@ final class MacDictationController {
             )
         )
 
-        // Input mode on the speculative path: stream 16 kHz frames into
-        // X-ASR while recording; endpoints drive the rolling regenerations.
-        // Nil (legacy path) in translate mode, when disabled, or while the
+        // Input mode & two-step translate on the speculative path: stream
+        // 16 kHz frames into X-ASR while recording; endpoints drive rolling
+        // dictate regenerations. Nil (legacy path) when disabled or while the
         // engines are still loading.
         detachSpeculativeSession()?.cancel()
-        if settings.mode == .input, MacSpeculativePolishSettings.isEnabled,
+        detachCommandSession()?.cancel()
+        if (settings.mode == .input || settings.mode == .translate),
+           MacSpeculativePolishSettings.isEnabled,
            let session = MacSpeculativeEngines.shared.makeSession() {
             speculativeSession = session
             audioService.setSpeechFrameHandler { samples in session.accept(samples) }
+            // When v5.3 is loaded, step 2 of two-step translate falls back to
+            // Ollama — warm it while the user speaks.
+            if settings.mode == .translate, !MacSpeculativeEngines.shared.supportsV6Modes {
+                Task {
+                    try? await OllamaLocalClient().prewarm()
+                }
+            }
         } else {
             // The compose model may have been evicted by Ollama's keep_alive
             // after a long idle; kick the reload now so its ~4s cost hides
@@ -906,11 +979,142 @@ final class MacDictationController {
         refreshEscapeCancellationState()
     }
 
+    private func startCommandRecording() {
+        guard MacSpeculativePolishSettings.isEnabled,
+              MacSpeculativeEngines.shared.supportsV6Modes else {
+            floatingPanel.show(
+                MacFloatingStatus(
+                    phase: .error,
+                    title: "指令模式需要 v6 模型",
+                    detail: "请安装带 velora_format.txt=v6 的本地 MLX 模型并开启投机链路",
+                    startedAt: nil
+                )
+            )
+            floatingPanel.hide(after: 2.5)
+            return
+        }
+
+        let target = MacInsertionTarget.captureFrontmost()
+        let selection = VeloraTextSanitizer.contextText(MacContextProvider.focusedSelectedText(), maxLength: 4_000)
+        guard let session = MacSpeculativeEngines.shared.makeCommandSession(selection: selection) else {
+            floatingPanel.show(
+                MacFloatingStatus(
+                    phase: .error,
+                    title: "模型加载中",
+                    detail: "请稍候再试语音指令",
+                    startedAt: nil
+                )
+            )
+            floatingPanel.hide(after: 1.8)
+            return
+        }
+
+        recordingStartTask?.cancel()
+        contextPrepTask?.cancel()
+        contextPrepTask = nil
+        recordingGeneration += 1
+        let generation = recordingGeneration
+        activeSettings = nil
+        detachSpeculativeSession()?.cancel()
+        detachCommandSession()?.cancel()
+        commandSession = session
+        commandTarget = target
+        audioService.setSpeechFrameHandler { samples in session.accept(samples) }
+        refreshEscapeCancellationState()
+
+        let title = selection.isEmpty
+            ? "语音指令 · 起草/问答"
+            : "语音指令 · 已选 \(selection.count) 字"
+        floatingPanel.show(
+            MacFloatingStatus(
+                phase: .requestingPermission,
+                title: "请求麦克风权限",
+                detail: "音频只保存在本机临时文件",
+                startedAt: nil
+            )
+        )
+
+        recordingStartTask = Task {
+            do {
+                audioService.setLevelHandler { [weak self] level in
+                    DispatchQueue.main.async {
+                        self?.floatingPanel.updateAudioLevel(level)
+                    }
+                }
+                _ = try await audioService.start()
+                guard !Task.isCancelled, generation == recordingGeneration else {
+                    if let clip = audioService.stop() {
+                        try? FileManager.default.removeItem(at: clip.url)
+                    }
+                    if generation == recordingGeneration {
+                        detachCommandSession()?.cancel()
+                    }
+                    return
+                }
+                recordingStartTask = nil
+                isRecording = true
+                currentClipStartedAt = Date()
+                refreshEscapeCancellationState()
+                floatingPanel.show(
+                    MacFloatingStatus(
+                        phase: .listening,
+                        title: title,
+                        detail: "\(MacHotKeyStore.shared.load().commandDisplayName) 结束 · Esc 取消",
+                        startedAt: Date()
+                    )
+                )
+            } catch {
+                guard generation == recordingGeneration else {
+                    return
+                }
+                recordingStartTask = nil
+                isRecording = false
+                audioService.setLevelHandler(nil)
+                detachCommandSession()?.cancel()
+                refreshEscapeCancellationState()
+                floatingPanel.show(
+                    MacFloatingStatus(
+                        phase: .error,
+                        title: "录音失败",
+                        detail: "\(error)",
+                        startedAt: nil
+                    )
+                )
+            }
+        }
+        refreshEscapeCancellationState()
+    }
+
     private func stopAndRunPipeline() {
         recordingStartTask?.cancel()
         recordingStartTask = nil
         // stop() delivers the resampler tail to the session before returning.
         let clipOrNil = audioService.stop()
+        if commandSession != nil {
+            let capturedTarget = commandTarget ?? MacInsertionTarget.captureFrontmost()
+            let cmd = detachCommandSession()
+            if let error = audioService.speechFrameError {
+                MacLearningDebugLog.log("command: frame delivery failed (\(error))")
+                cmd?.cancel()
+                isRecording = false
+                audioService.setLevelHandler(nil)
+                refreshEscapeCancellationState()
+                if let clip = clipOrNil { try? FileManager.default.removeItem(at: clip.url) }
+                floatingPanel.show(
+                    MacFloatingStatus(phase: .error, title: "指令录音异常", detail: "\(error)", startedAt: nil)
+                )
+                return
+            }
+            cmd?.release()
+            guard let clip = clipOrNil, let cmd else {
+                cmd?.cancel()
+                isRecording = false
+                refreshEscapeCancellationState()
+                return
+            }
+            runCommandPipeline(with: clip, session: cmd, target: capturedTarget)
+            return
+        }
         var speculative = detachSpeculativeSession()
         if let error = audioService.speechFrameError {
             // Frames stopped mid-recording: the streamed transcript is partial,
@@ -1039,22 +1243,78 @@ final class MacDictationController {
                 // modes get target-app protection: we re-activate the app the
                 // user was in at release time before posting Cmd+V.
                 var pipeline = makePipeline(for: settings, prepared: prepared)
+                let loadedEngineName = "mlx:\(MacSpeculativeEngines.shared.loadedModelName ?? SpeculativePolishAssets.modelName)"
                 if let speculative {
-                    // Release → final transcript → committed polish. The rest of
-                    // the pipeline (hard-replace hotwords, rule floor, guards,
-                    // journal, paste) runs unchanged on top of it. An empty
-                    // transcript falls back to the legacy ASR on the .caf.
+                    // Release → final transcript → committed polish. In input
+                    // mode, the rest of the pipeline (hotwords, rule floor,
+                    // guards, journal, paste) runs unchanged. In two-step
+                    // translate mode, step 1 polishes the source here and opens
+                    // the review card immediately while step 2 translates.
                     let outcome = try await speculative.finish(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
                     let trace = outcome.trace
                     MacLearningDebugLog.log(
-                        "speculative: t_asr=\(outcome.releaseToTranscriptMS)ms commit=\(outcome.commitMS)ms final=\(trace?.finalSource ?? "-") endpoints=\(trace?.endpoints.count ?? 0) started=\(trace?.started ?? 0) cancelled=\(trace?.cancelled ?? 0) failure=\(outcome.failure ?? "none")"
+                        "speculative: mode=\(settings.mode.rawValue) t_asr=\(outcome.releaseToTranscriptMS)ms commit=\(outcome.commitMS)ms final=\(trace?.finalSource ?? "-") endpoints=\(trace?.endpoints.count ?? 0) started=\(trace?.started ?? 0) cancelled=\(trace?.cancelled ?? 0) failure=\(outcome.failure ?? "none")"
                     )
                     if !outcome.transcript.isEmpty {
                         pipeline.asrEngine = StreamedTranscriptASREngine(transcript: outcome.transcript)
                         pipeline.textEngine = SpeculativeComposeEngine(
                             polishedText: outcome.polished,
-                            unavailableReason: outcome.failure ?? "unavailable"
+                            unavailableReason: outcome.failure ?? "unavailable",
+                            engineName: loadedEngineName
                         )
+
+                        if settings.mode == .translate {
+                            let step1Result = try await pipeline.run(
+                                PipelineRunRequest(
+                                    platform: .macOS,
+                                    mode: .input,
+                                    sampleText: "",
+                                    audioPath: clip.url.path,
+                                    sourceLanguage: settings.sourceLanguage,
+                                    targetLanguage: nil,
+                                    insertPolicy: settings.insertPolicy,
+                                    preferredInsertLanguage: settings.preferredInsertLanguage,
+                                    insertionStrategy: .none
+                                )
+                            )
+                            guard !Task.isCancelled else {
+                                return
+                            }
+                            let historyPool = prepared?.correctionExamples
+                                ?? activeMemoryStore.recentCorrectionExamples(limit: 200)
+                            let composeObservability = MacComposeObservability(
+                                engine: step1Result.compose.engine,
+                                durationMS: step1Result.trace.stages.first { $0.name == "compose" }?.durationMS ?? 0,
+                                warnings: step1Result.compose.warnings,
+                                contextSource: prepared == nil ? "release_live" : "recording_prepared",
+                                historyHitCount: OllamaTextIntelligenceEngine.relevantCorrectionExampleCount(
+                                    text: step1Result.correction.correctedText,
+                                    examples: historyPool
+                                )
+                            )
+                            let direction = TranslationLanguageResolver.resolvedDirection(
+                                text: step1Result.compose.polishedText,
+                                configuredSourceLanguage: settings.sourceLanguage,
+                                configuredTargetLanguage: settings.effectiveTargetLanguage ?? settings.targetLanguage
+                            )
+                            let elapsedMS = releaseTime.duration(to: ContinuousClock.now).milliseconds
+                            let audioRef = learnBlocked ? nil : MacAudioClipVault.store(
+                                clipAt: clip.url,
+                                sessionID: step1Result.session.id.uuidString
+                            )
+                            presentTwoStepTranslationReview(
+                                step1Result: step1Result,
+                                sourceLanguage: direction.sourceLanguage,
+                                targetLanguage: direction.targetLanguage,
+                                elapsedMS: elapsedMS,
+                                preferredInsertLanguage: settings.preferredInsertLanguage,
+                                target: insertionTarget,
+                                audioRef: audioRef,
+                                learnBlocked: learnBlocked,
+                                composeObservability: composeObservability
+                            )
+                            return
+                        }
                     }
                 }
                 let result = try await pipeline.run(
@@ -1321,6 +1581,47 @@ final class MacDictationController {
         reviewPanel.show(review)
     }
 
+    private func presentTwoStepTranslationReview(
+        step1Result: PipelineRunResult,
+        sourceLanguage: String,
+        targetLanguage: String,
+        elapsedMS: Int,
+        preferredInsertLanguage: String,
+        target: MacInsertionTarget?,
+        audioRef: String?,
+        learnBlocked: Bool,
+        composeObservability: MacComposeObservability
+    ) {
+        let preferredSelection: MacTranslationReviewSelection =
+            TranslationLanguageResolver.normalizedLanguage(preferredInsertLanguage)
+                == TranslationLanguageResolver.normalizedLanguage(sourceLanguage)
+            ? .source
+            : .target
+        let review = MacPendingTranslationReview(
+            sourceText: step1Result.compose.polishedText,
+            targetText: "",
+            sourceLanguage: sourceLanguage,
+            targetLanguage: targetLanguage,
+            modeSummary: "\(TranslationLanguageResolver.displayName(for: sourceLanguage)) → \(TranslationLanguageResolver.displayName(for: targetLanguage))",
+            latencyDetail: "polish_ms=\(elapsedMS)",
+            warnings: step1Result.correction.warnings + step1Result.compose.warnings,
+            asrText: step1Result.asr.text,
+            polishedText: step1Result.compose.polishedText,
+            sessionID: step1Result.session.id.uuidString,
+            audioRef: audioRef,
+            learnBlocked: learnBlocked,
+            appliedEdits: step1Result.correction.edits + step1Result.compose.edits,
+            target: target,
+            composeObservability: composeObservability,
+            preferredSelection: preferredSelection
+        )
+        floatingPanel.hide(after: 0)
+        pendingReview = review
+        refreshEscapeCancellationState()
+        reviewPanel.show(review, awaitingInitialTranslation: true)
+        startTranslationStep2(for: review, sourceText: review.sourceText, isInitial: true)
+    }
+
     private func retranslatePendingReview() {
         guard let review = pendingReview else {
             return
@@ -1331,39 +1632,263 @@ final class MacDictationController {
             return
         }
 
+        startTranslationStep2(for: review, sourceText: editedSource, isInitial: false)
+    }
+
+    private func startTranslationStep2(
+        for review: MacPendingTranslationReview,
+        sourceText: String,
+        isInitial: Bool
+    ) {
+        translationStepTask?.cancel()
         reviewPanel.setRetranslating(true)
-        Task { [weak self] in
+        translationStepTask = Task { [weak self] in
             defer {
-                self?.reviewPanel.setRetranslating(false)
+                if self?.pendingReview?.id == review.id {
+                    self?.reviewPanel.setRetranslating(false)
+                }
             }
             do {
-                let output = try await OllamaTranslationEngine().translate(
-                    LocalTranslationRequest(
-                        sourceText: editedSource,
-                        correctedSourceText: editedSource,
-                        sourceLanguage: review.sourceLanguage,
-                        targetLanguage: review.targetLanguage,
-                        context: ContextSnapshot(appBundle: "app.velora.review.retranslate", mode: .translate),
-                        glossary: [],
-                        deadlineMS: ComposeRequest.defaultTranslateDeadlineMS
-                    )
+                let target = try await Self.translateStep2(
+                    text: sourceText,
+                    sourceLanguage: review.sourceLanguage,
+                    targetLanguage: review.targetLanguage
                 )
-                let target = output.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard self?.pendingReview?.id == review.id else {
+                guard !Task.isCancelled, self?.pendingReview?.id == review.id else {
                     return
                 }
                 if target.isEmpty {
-                    self?.reviewPanel.showRetranslateIssue("重译超时，保留原译文")
+                    if isInitial {
+                        self?.reviewPanel.finishInitialTranslationWithError("译文超时，可按 ⌘R 重试或上屏原文")
+                    } else {
+                        self?.reviewPanel.showRetranslateIssue("重译超时，保留原译文")
+                    }
                 } else {
-                    self?.reviewPanel.updateTarget(target)
+                    if isInitial {
+                        self?.pendingReview?.targetText = target
+                        self?.reviewPanel.applyInitialTranslation(target)
+                    } else {
+                        self?.reviewPanel.updateTarget(target)
+                    }
                 }
+            } catch is CancellationError {
+                return
             } catch {
                 guard self?.pendingReview?.id == review.id else {
                     return
                 }
-                self?.reviewPanel.showRetranslateIssue(VeloraErrorPresenter.message(for: error))
+                let message = VeloraErrorPresenter.message(for: error)
+                if isInitial {
+                    self?.reviewPanel.finishInitialTranslationWithError(message)
+                } else {
+                    self?.reviewPanel.showRetranslateIssue(message)
+                }
             }
         }
+    }
+
+    /// Step 2 of two-step translate (and ⌘R re-translate): uses the loaded v6
+    /// MLX model when available, falling back to Ollama translation otherwise.
+    private static func translateStep2(
+        text: String,
+        sourceLanguage: String,
+        targetLanguage: String
+    ) async throws -> String {
+        if MacSpeculativePolishSettings.isEnabled, MacSpeculativeEngines.shared.supportsV6Modes {
+            do {
+                if let mlx = try await DeadlineRunner.run(
+                    deadlineMS: ComposeRequest.defaultTranslateDeadlineMS,
+                    operation: {
+                        try await MacSpeculativeEngines.shared.translate(
+                            text: text,
+                            sourceLanguage: sourceLanguage,
+                            targetLanguage: targetLanguage
+                        )
+                    }
+                ) {
+                    let translated = (mlx?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !translated.isEmpty {
+                        await MacLearningDebugLog.log(
+                            "translate_step2: engine=mlx wall=\(Int(mlx?.stats.wallMS ?? 0))ms out=\(mlx?.stats.outputTokens ?? 0)"
+                        )
+                        return translated
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                await MacLearningDebugLog.log("translate_step2: mlx failed (\(error)), falling back to ollama")
+            }
+        }
+
+        let output = try await OllamaTranslationEngine().translate(
+            LocalTranslationRequest(
+                sourceText: text,
+                correctedSourceText: text,
+                sourceLanguage: sourceLanguage,
+                targetLanguage: targetLanguage,
+                context: ContextSnapshot(appBundle: "app.velora.review.retranslate", mode: .translate),
+                glossary: [],
+                deadlineMS: ComposeRequest.defaultTranslateDeadlineMS
+            )
+        )
+        return output.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func runCommandPipeline(
+        with clip: MacRecordedAudioClip,
+        session: MacCommandSession,
+        target: MacInsertionTarget?
+    ) {
+        isRecording = false
+        audioService.setLevelHandler(nil)
+        refreshEscapeCancellationState()
+        floatingPanel.show(
+            MacFloatingStatus(
+                phase: .transcribing,
+                title: "正在执行指令",
+                detail: "duration=\(String(format: "%.2f", clip.durationSeconds))s",
+                startedAt: nil
+            )
+        )
+
+        pipelineTask?.cancel()
+        pipelineGeneration += 1
+        let generation = pipelineGeneration
+        pipelineTask = Task {
+            let releaseTime = ContinuousClock.now
+            defer {
+                if generation == pipelineGeneration {
+                    pipelineTask = nil
+                }
+                refreshEscapeCancellationState()
+                try? FileManager.default.removeItem(at: clip.url)
+            }
+            do {
+                let outcome = try await session.finish(deadlineMS: 12_000)
+                guard !Task.isCancelled else { return }
+                MacLearningDebugLog.log(
+                    "command: t_asr=\(outcome.releaseToTranscriptMS)ms cmd=\(outcome.commandMS)ms delivery=\(outcome.result?.delivery.rawValue ?? "-") failure=\(outcome.failure ?? "none")"
+                )
+                if outcome.failure == "empty_instruction" {
+                    floatingPanel.show(MacFloatingStatus(phase: .idle, title: "没有听到指令", detail: "", startedAt: nil))
+                    floatingPanel.hide(after: 1.6)
+                    return
+                }
+                guard let result = outcome.result, !result.text.isEmpty else {
+                    floatingPanel.show(
+                        MacFloatingStatus(
+                            phase: .error,
+                            title: "指令执行失败",
+                            detail: outcome.failure ?? "empty_output",
+                            startedAt: nil
+                        )
+                    )
+                    return
+                }
+
+                let elapsedMS = releaseTime.duration(to: ContinuousClock.now).milliseconds
+                switch result.delivery {
+                case .replace, .insert:
+                    let insertOutcome = MacPasteboardInserter.insert(result.text, target: target)
+                    let verb = result.delivery == .replace ? "已替换" : "已插入"
+                    switch insertOutcome {
+                    case .inserted:
+                        floatingPanel.show(
+                            MacFloatingStatus(
+                                phase: .inserted,
+                                title: verb,
+                                detail: "wall_ms=\(elapsedMS) \(result.text.oneLinePreview(maxLength: 96))",
+                                startedAt: nil
+                            )
+                        )
+                        floatingPanel.hide(after: 1.2)
+                    case .copiedNeedsAccessibility:
+                        floatingPanel.show(
+                            MacFloatingStatus(
+                                phase: .review,
+                                title: "已复制，等待授权",
+                                detail: "结果已复制，开启无障碍权限后可自动\(verb)。",
+                                startedAt: nil
+                            )
+                        )
+                    case .targetUnavailable:
+                        floatingPanel.show(
+                            MacFloatingStatus(
+                                phase: .review,
+                                title: "目标应用不可用，已复制",
+                                detail: result.text.oneLinePreview(maxLength: 72),
+                                startedAt: nil
+                            )
+                        )
+                    case .failedToWrite:
+                        floatingPanel.show(
+                            MacFloatingStatus(
+                                phase: .error,
+                                title: "写入剪贴板失败",
+                                detail: "pasteboard_write_failed",
+                                startedAt: nil
+                            )
+                        )
+                    }
+                case .notify:
+                    floatingPanel.hide(after: 0)
+                    let pending = MacPendingCommandResult(
+                        instruction: outcome.instruction,
+                        body: result.text,
+                        latencyDetail: "wall_ms=\(elapsedMS)",
+                        target: target
+                    )
+                    pendingCommandResult = pending
+                    refreshEscapeCancellationState()
+                    commandResultPanel.show(pending)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                MacLearningDebugLog.log("command error: \(error)")
+                floatingPanel.show(
+                    MacFloatingStatus(
+                        phase: .error,
+                        title: "指令失败",
+                        detail: VeloraErrorPresenter.message(for: error),
+                        startedAt: nil
+                    )
+                )
+            }
+        }
+        refreshEscapeCancellationState()
+    }
+
+    private func copyCommandResult(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        MacClipboard.write(trimmed)
+        dismissCommandResult()
+        floatingPanel.show(MacFloatingStatus(phase: .inserted, title: "已复制回答", detail: trimmed.oneLinePreview(maxLength: 80), startedAt: nil))
+        floatingPanel.hide(after: 1.0)
+    }
+
+    private func insertCommandResult(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = pendingCommandResult?.target
+        guard !trimmed.isEmpty else { return }
+        dismissCommandResult()
+        let outcome = MacPasteboardInserter.insert(trimmed, target: target)
+        if case .inserted = outcome {
+            floatingPanel.show(MacFloatingStatus(phase: .inserted, title: "已插入", detail: trimmed.oneLinePreview(maxLength: 80), startedAt: nil))
+            floatingPanel.hide(after: 1.0)
+        } else {
+            MacClipboard.write(trimmed)
+            floatingPanel.show(MacFloatingStatus(phase: .review, title: "已复制", detail: trimmed.oneLinePreview(maxLength: 80), startedAt: nil))
+            floatingPanel.hide(after: 1.5)
+        }
+    }
+
+    private func dismissCommandResult() {
+        pendingCommandResult = nil
+        commandResultPanel.hide()
+        refreshEscapeCancellationState()
     }
 
     /// Watches for ⌘Z in the target app shortly after an insertion — a strong
@@ -1530,7 +2055,7 @@ struct MacContextProvider: ContextProvider {
         return title
     }
 
-    private static func focusedSelectedText() -> String {
+    static func focusedSelectedText() -> String {
         guard AXIsProcessTrusted(),
               let element = focusedElement(),
               !isSensitiveContext(element),
@@ -2075,6 +2600,7 @@ final class MacTranslationReviewPanelModel: ObservableObject {
     @Published var review: MacPendingTranslationReview?
     @Published var editedSource = ""
     @Published var editedTarget = ""
+    @Published var isAwaitingInitialTranslation = false
     @Published var isRetranslating = false
     @Published var retranslateIssue = ""
     var onConfirm: ((MacTranslationReviewSelection) -> Void)?
@@ -2160,16 +2686,21 @@ final class MacTranslationReviewPanelController {
         model.editedTarget
     }
 
+    var isAwaitingInitialTranslation: Bool {
+        model.isAwaitingInitialTranslation
+    }
+
     func editedText(for selection: MacTranslationReviewSelection) -> String {
         selection == .source ? model.editedSource : model.editedTarget
     }
 
-    func show(_ review: MacPendingTranslationReview) {
+    func show(_ review: MacPendingTranslationReview, awaitingInitialTranslation: Bool = false) {
         model.review = review
         model.resetTransients()
         model.editedSource = review.sourceText
         model.editedTarget = review.targetText
-        model.isRetranslating = false
+        model.isAwaitingInitialTranslation = awaitingInitialTranslation
+        model.isRetranslating = awaitingInitialTranslation
         model.retranslateIssue = ""
         positionPanel()
         panel.orderFrontRegardless()
@@ -2180,8 +2711,25 @@ final class MacTranslationReviewPanelController {
         panel.orderOut(nil)
     }
 
+    func applyInitialTranslation(_ text: String) {
+        model.editedTarget = text
+        model.isAwaitingInitialTranslation = false
+        model.isRetranslating = false
+        model.retranslateIssue = ""
+        if model.sourceWasEdited {
+            model.sourceEditDidChange()
+        }
+    }
+
+    func finishInitialTranslationWithError(_ message: String) {
+        model.isAwaitingInitialTranslation = false
+        model.isRetranslating = false
+        model.retranslateIssue = message
+    }
+
     func updateTarget(_ text: String) {
         model.editedTarget = text
+        model.isAwaitingInitialTranslation = false
         model.retranslateIssue = ""
     }
 
@@ -2298,7 +2846,7 @@ struct MacTranslationReviewPanelView: View {
                 if model.isRetranslating {
                     ProgressView()
                         .controlSize(.small)
-                } else if model.sourceWasEdited {
+                } else if model.sourceWasEdited || model.editedTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
                         model.onRetranslate?()
                     } label: {
@@ -2342,14 +2890,28 @@ struct MacTranslationReviewPanelView: View {
                 Spacer()
             }
 
-            TextEditor(text: $model.editedTarget)
-                .font(VeloraFont.body(14))
-                .lineSpacing(2)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(height: 112)
-                .veloraTextEditorStyle(isFocused: focusedField == .target)
-                .focused($focusedField, equals: .target)
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $model.editedTarget)
+                    .font(VeloraFont.body(14))
+                    .lineSpacing(2)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(height: 112)
+                    .veloraTextEditorStyle(isFocused: focusedField == .target)
+                    .focused($focusedField, equals: .target)
+
+                if model.isAwaitingInitialTranslation && model.editedTarget.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在生成翻译…")
+                            .font(VeloraFont.body(13))
+                            .foregroundStyle(Color.veloraInkSecondary)
+                    }
+                    .padding(14)
+                    .allowsHitTesting(false)
+                }
+            }
         }
     }
 
@@ -2358,6 +2920,7 @@ struct MacTranslationReviewPanelView: View {
         // the bordered button is the per-utterance override for the other side.
         let preferred = model.review?.preferredSelection ?? .target
         let other: MacTranslationReviewSelection = preferred == .source ? .target : .source
+        let targetEmpty = model.editedTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(spacing: 10) {
             Text("Esc 取消 · \(MacProductCopy.hotKey) 或 ⌘⏎ \(preferred.actionTitle) · 修改将用于优化热词")
                 .font(VeloraFont.caption(10))
@@ -2369,6 +2932,7 @@ struct MacTranslationReviewPanelView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .disabled(other == .target && targetEmpty)
             Button {
                 model.onConfirm?(preferred)
             } label: {
@@ -2377,7 +2941,143 @@ struct MacTranslationReviewPanelView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .tint(Color.veloraAccent)
+            .disabled(preferred == .target && targetEmpty)
             .keyboardShortcut(.return, modifiers: .command)
+        }
+    }
+}
+
+struct MacPendingCommandResult: Identifiable {
+    let id = UUID()
+    var instruction: String
+    var body: String
+    var latencyDetail: String
+    var target: MacInsertionTarget?
+}
+
+@MainActor
+final class MacCommandResultPanelModel: ObservableObject {
+    @Published var pending: MacPendingCommandResult?
+    @Published var editedBody = ""
+    var onCopy: ((String) -> Void)?
+    var onInsert: ((String) -> Void)?
+    var onDismiss: (() -> Void)?
+}
+
+@MainActor
+final class MacCommandResultPanelController {
+    private let model = MacCommandResultPanelModel()
+    private lazy var panel: NSPanel = makePanel()
+
+    init(
+        onCopy: @escaping (String) -> Void,
+        onInsert: @escaping (String) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        model.onCopy = onCopy
+        model.onInsert = onInsert
+        model.onDismiss = onDismiss
+    }
+
+    func show(_ pending: MacPendingCommandResult) {
+        model.pending = pending
+        model.editedBody = pending.body
+        positionPanel()
+        panel.orderFrontRegardless()
+        panel.makeKey()
+    }
+
+    func hide() {
+        panel.orderOut(nil)
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = MacKeyableReviewPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 320),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.contentView = NSHostingView(rootView: MacCommandResultPanelView(model: model))
+        return panel
+    }
+
+    private func positionPanel() {
+        guard let screen = NSScreen.main else { return }
+        let frame = screen.visibleFrame
+        let size = panel.frame.size
+        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + 56))
+    }
+}
+
+struct MacCommandResultPanelView: View {
+    @ObservedObject var model: MacCommandResultPanelModel
+
+    var body: some View {
+        if let pending = model.pending {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("指令结果")
+                        .font(VeloraFont.heading(13))
+                        .foregroundStyle(Color.veloraInkPrimary)
+                    Text(pending.instruction.oneLinePreview(maxLength: 48))
+                        .font(VeloraFont.caption(11, weight: .medium))
+                        .foregroundStyle(Color.veloraInkSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        model.onDismiss?()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("关闭")
+                }
+
+                TextEditor(text: $model.editedBody)
+                    .font(VeloraFont.body(13.5))
+                    .lineSpacing(2)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(height: 164)
+                    .veloraTextEditorStyle(isFocused: true)
+
+                HStack(spacing: 10) {
+                    Text("Esc 关闭 · ⌘C 复制 · ⌘⏎ 插入到光标")
+                        .font(VeloraFont.caption(10))
+                        .foregroundStyle(Color.veloraInkSecondary.opacity(0.7))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("复制") {
+                        model.onCopy?(model.editedBody)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardShortcut("c", modifiers: .command)
+                    Button {
+                        model.onInsert?(model.editedBody)
+                    } label: {
+                        Label("插入", systemImage: "keyboard")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(Color.veloraAccent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+            .padding(16)
+            .frame(width: 560)
+            .veloraCard(radius: VeloraRadius.large, elevation: .high)
+            .padding(40)
         }
     }
 }
@@ -2701,10 +3401,14 @@ final class MacGlobalHotKeyCenter {
         if preferences.translate.usesFunctionModifier, functionMappings[preferences.translate] == nil {
             functionMappings[preferences.translate] = .translate
         }
+        if preferences.command.usesFunctionModifier, functionMappings[preferences.command] == nil {
+            functionMappings[preferences.command] = .command
+        }
 
         let carbonAssignments: [(preset: MacHotKeyPreset, invocation: MacHotKeyInvocation, id: UInt32)] = [
             (preferences.capture, .capture, 1),
             (preferences.translate, .translate, 2),
+            (preferences.command, .command, 3),
         ].filter { $0.preset.carbonRegistration != nil }
 
         if !carbonAssignments.isEmpty {
@@ -2783,6 +3487,8 @@ final class MacGlobalHotKeyCenter {
                     center.handler?(.capture)
                 case 2:
                     center.handler?(.translate)
+                case 3:
+                    center.handler?(.command)
                 default:
                     break
                 }
@@ -2843,11 +3549,13 @@ final class MacGlobalHotKeyCenter {
     /// - Returns: `true` if the tap should swallow this event (prevent it
     ///   from reaching the focused app or the system's default Fn handling).
     private func handleModifierEvent(_ event: CGEvent) -> Bool {
-        let flags = event.flags.intersection([.maskSecondaryFn, .maskShift])
+        let flags = event.flags.intersection([.maskSecondaryFn, .maskShift, .maskAlternate])
         let functionWasDown = lastModifierFlags.contains(.maskSecondaryFn)
         let functionIsDown = flags.contains(.maskSecondaryFn)
         let shiftWasDown = lastModifierFlags.contains(.maskShift)
         let shiftIsDown = flags.contains(.maskShift)
+        let optionWasDown = lastModifierFlags.contains(.maskAlternate)
+        let optionIsDown = flags.contains(.maskAlternate)
 
         defer {
             lastModifierFlags = flags
@@ -2858,6 +3566,9 @@ final class MacGlobalHotKeyCenter {
             if shiftIsDown {
                 pendingFunctionWorkItem?.cancel()
                 fireFunctionPreset(.functionShift)
+            } else if optionIsDown {
+                pendingFunctionWorkItem?.cancel()
+                fireFunctionPreset(.functionOption)
             } else {
                 scheduleOrFireBareFunction()
             }
@@ -2867,6 +3578,12 @@ final class MacGlobalHotKeyCenter {
         if functionIsDown && shiftIsDown && !shiftWasDown {
             pendingFunctionWorkItem?.cancel()
             fireFunctionPreset(.functionShift)
+            return ownsFunctionKey
+        }
+
+        if functionIsDown && optionIsDown && !optionWasDown {
+            pendingFunctionWorkItem?.cancel()
+            fireFunctionPreset(.functionOption)
             return ownsFunctionKey
         }
 
@@ -2883,7 +3600,8 @@ final class MacGlobalHotKeyCenter {
             return
         }
 
-        if functionMappings[.functionShift] == nil || prefersImmediateBareFunction?() == true {
+        let hasCombo = functionMappings[.functionShift] != nil || functionMappings[.functionOption] != nil
+        if !hasCombo || prefersImmediateBareFunction?() == true {
             fireFunctionPreset(.function)
             return
         }

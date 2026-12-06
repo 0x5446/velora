@@ -13,7 +13,7 @@ import Velora
 /// off), reuses the cached prefix it shares with the previous prompt, decodes
 /// greedily to EOS, then trims the cache back to the prompt end so the next
 /// call can reuse it. Calls are serialized by the model container.
-public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
+public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6CommandRunner, @unchecked Sendable {
     public struct Configuration: Sendable {
         public var modelDirectory: URL
         public var systemPrompt: String
@@ -31,7 +31,8 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         }
 
         /// Model from `SpeculativePolishAssets.resolvedModelDirectory`, prompt
-        /// from the bundled v3.3 resource. Nil when the model is not installed.
+        /// from the bundled v3.3 resource (or v6 one-line system prompt when
+        /// `velora_format.txt` says `v6`). Nil when no model is installed.
         public static func resolvedDefault(
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> Configuration? {
@@ -50,6 +51,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
     }
 
     public let configuration: Configuration
+    public var supportsV6Modes: Bool { configuration.format == .v6 }
     private let lock = NSLock()
     private var loadTask: Task<ModelContainer, Error>?
     private let decodeState = DecodeState()
@@ -66,13 +68,65 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
     }
 
     public func polish(transcript: String, draft: [Int]?) async throws -> PolishResult {
+        try await runGeneration(
+            systemPrompt: configuration.systemPrompt,
+            userMessage: SpeculativePolishAssets.userMessage(transcript: transcript, format: configuration.format),
+            draft: draft ?? []
+        )
+    }
+
+    /// Step 2 of two-step translate (v6 model): translates polished source text.
+    public func translate(text: String, sourceLanguage: String, targetLanguage: String) async throws -> PolishResult {
+        guard configuration.format == .v6 else {
+            throw PipelineError.unsupportedMode("v6_model_required_for_mlx_translate")
+        }
+        return try await runGeneration(
+            systemPrompt: SpeculativePolishAssets.v6TranslateSystemPrompt,
+            userMessage: SpeculativePolishAssets.translateUserMessage(
+                text: text,
+                sourceLanguage: sourceLanguage,
+                targetLanguage: targetLanguage
+            ),
+            draft: []
+        )
+    }
+
+    /// v6 command mode: applies a spoken instruction to the selected text (or
+    /// drafts/answers when `selection` is empty) and parses `<delivery>`.
+    public func runCommand(selection: String, instruction: String, language: String? = nil) async throws -> CommandResult {
+        guard configuration.format == .v6 else {
+            throw PipelineError.unsupportedMode("v6_model_required_for_mlx_command")
+        }
+        let raw = try await runGeneration(
+            systemPrompt: SpeculativePolishAssets.v6CommandSystemPrompt,
+            userMessage: SpeculativePolishAssets.commandUserMessage(
+                selection: selection,
+                instruction: instruction,
+                language: language
+            ),
+            draft: []
+        )
+        let parsed = CommandOutputParser.parse(
+            raw.text,
+            selectionIsEmpty: selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+        return CommandResult(
+            delivery: parsed.delivery,
+            text: parsed.text,
+            rawOutput: raw.text,
+            stats: raw.stats
+        )
+    }
+
+    // MARK: - Private
+
+    private func runGeneration(systemPrompt: String, userMessage: String, draft: [Int]) async throws -> PolishResult {
         let container = try await loadedContainer()
         try Task.checkCancellation()
         let request = Request(
-            systemPrompt: configuration.systemPrompt,
-            format: configuration.format,
-            transcript: transcript,
-            draft: draft ?? [],
+            systemPrompt: systemPrompt,
+            userMessage: userMessage,
+            draft: draft,
             maxTokens: configuration.maxTokens,
             maxDraftTokens: configuration.maxDraftTokens,
             baseDraftTokens: configuration.baseDraftTokens
@@ -83,12 +137,9 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         }
     }
 
-    // MARK: - Private
-
     private struct Request: Sendable {
         var systemPrompt: String
-        var format: SpeculativePolishAssets.PromptFormat
-        var transcript: String
+        var userMessage: String
         var draft: [Int]
         var maxTokens: Int
         var maxDraftTokens: Int
@@ -132,7 +183,7 @@ public final class MLXDraftPolisher: DraftPolisher, @unchecked Sendable {
         let prompt = try tokenizer.applyChatTemplate(
             messages: [
                 ["role": "system", "content": request.systemPrompt],
-                ["role": "user", "content": SpeculativePolishAssets.userMessage(transcript: request.transcript, format: request.format)],
+                ["role": "user", "content": request.userMessage],
             ],
             tools: nil,
             additionalContext: ["enable_thinking": false]

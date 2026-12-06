@@ -74,6 +74,10 @@ struct VeloraDiagnostics {
                 report = try await asrStreamReport(arguments: Array(arguments.dropFirst()), options: options)
             case "dictate-replay":
                 report = try await dictateReplayReport(arguments: Array(arguments.dropFirst()), options: options)
+            case "v6-translate":
+                report = try await v6TranslateReport(options: options)
+            case "v6-command":
+                report = try await v6CommandReport(options: options)
             #endif
             case "--help", "-h", "help":
                 emit(

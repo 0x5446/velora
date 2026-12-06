@@ -110,6 +110,11 @@ struct MacSettingsView: View {
                     Text(preset.displayName).tag(preset)
                 }
             }
+            Picker("指令", selection: $hotKeys.commandPreset) {
+                ForEach(MacHotKeyPreset.allCases) { preset in
+                    Text(preset.displayName).tag(preset)
+                }
+            }
             if let conflict = MacHotKeyConflictDetector.functionKeyConflict(for: hotKeys.preferences) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")

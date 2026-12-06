@@ -215,6 +215,82 @@ func dictateReplayReport(arguments: [String], options: DiagnosticOptions) async 
     )
 }
 
+func v6TranslateReport(options: DiagnosticOptions) async throws -> DiagnosticReport {
+    let text = options.value("--text", default: "")
+    guard !text.isEmpty else {
+        throw PipelineError.emptyInput
+    }
+    let source = options.value("--from", default: "auto")
+    let target = options.value("--to", default: "en")
+    var environment = ProcessInfo.processInfo.environment
+    if let directory = options.optionalValue("--polish-model-dir") {
+        environment["VELORA_POLISH_MODEL_DIR"] = directory
+    }
+    guard let config = MLXDraftPolisher.Configuration.resolvedDefault(environment: environment) else {
+        throw PipelineError.localModelUnavailable("polish_model_missing")
+    }
+    let polisher = MLXDraftPolisher(configuration: config)
+    let loadStart = Date()
+    try await polisher.prewarm()
+    let loadMS = elapsedMS(since: loadStart)
+    let result = try await polisher.translate(text: text, sourceLanguage: source, targetLanguage: target)
+    return DiagnosticReport(
+        module: "v6-translate",
+        ok: !result.text.isEmpty,
+        summary: result.text.isEmpty ? "empty_translation" : "v6_translate_ok",
+        details: [
+            "model": config.modelDirectory.lastPathComponent,
+            "format": config.format.rawValue,
+            "from": source,
+            "to": target,
+        ],
+        metrics: [
+            "load_and_prewarm_ms": loadMS,
+            "first_token_ms": Int(result.stats.firstTokenMS.rounded()),
+            "wall_ms": Int(result.stats.wallMS.rounded()),
+            "output_tokens": result.stats.outputTokens,
+        ],
+        output: result.text
+    )
+}
+
+func v6CommandReport(options: DiagnosticOptions) async throws -> DiagnosticReport {
+    let selection = options.value("--selection", default: "")
+    let instruction = options.value("--instruction", default: "")
+    guard !instruction.isEmpty else {
+        throw PipelineError.emptyInput
+    }
+    var environment = ProcessInfo.processInfo.environment
+    if let directory = options.optionalValue("--polish-model-dir") {
+        environment["VELORA_POLISH_MODEL_DIR"] = directory
+    }
+    guard let config = MLXDraftPolisher.Configuration.resolvedDefault(environment: environment) else {
+        throw PipelineError.localModelUnavailable("polish_model_missing")
+    }
+    let polisher = MLXDraftPolisher(configuration: config)
+    let loadStart = Date()
+    try await polisher.prewarm()
+    let loadMS = elapsedMS(since: loadStart)
+    let result = try await polisher.runCommand(selection: selection, instruction: instruction, language: options.optionalValue("--lang"))
+    return DiagnosticReport(
+        module: "v6-command",
+        ok: !result.text.isEmpty,
+        summary: result.text.isEmpty ? "empty_command_output" : "v6_command_ok",
+        details: [
+            "model": config.modelDirectory.lastPathComponent,
+            "format": config.format.rawValue,
+            "delivery": result.delivery.rawValue,
+        ],
+        metrics: [
+            "load_and_prewarm_ms": loadMS,
+            "first_token_ms": Int(result.stats.firstTokenMS.rounded()),
+            "wall_ms": Int(result.stats.wallMS.rounded()),
+            "output_tokens": result.stats.outputTokens,
+        ],
+        output: result.text
+    )
+}
+
 struct DictateReplayRow: Encodable {
     var audio: String
     var audioMS: Int
