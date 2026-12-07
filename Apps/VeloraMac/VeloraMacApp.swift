@@ -569,7 +569,7 @@ enum MacClipboard {
 /// One dictionary row, editable in place. The pair is the record's identity,
 /// so a committed edit rebuilds the row (ForEach id changes) with fresh
 /// drafts; uncommitted drafts show a 保存 affordance and also commit on ⏎.
-private struct MacDictionaryRowView: View {
+struct MacDictionaryRowView: View {
     let record: SQLiteMemoryStore.TermRecord
     @ObservedObject var model: MacDictionaryModel
     @State private var term: String

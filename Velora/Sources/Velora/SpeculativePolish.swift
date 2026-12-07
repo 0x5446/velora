@@ -40,15 +40,20 @@ public enum SpeculativePolishAssets {
         "<TRANSCRIPT>\n\(transcript)\n</TRANSCRIPT>"
     }
 
-    /// Prompt format the installed model was fine-tuned on. v5.3: v3.3 system prompt + TRANSCRIPT block.
-    /// v6 (speculative-dictation results/paper/v6-train-build.md, "SFT 输入格式"): one-line system prompt per mode +
-    /// `<mode>…</mode><lang>…</lang>` tags. A v6 model directory carries `velora_format.txt` containing `v6`.
-    public enum PromptFormat: String, Sendable { case v53, v6 }
+    /// Prompt format the installed model was fine-tuned on.
+    /// - `v53`: v3.3 system prompt + `<TRANSCRIPT>` block.
+    /// - `v6`: one-line system prompt per mode + `<mode>…</mode><lang>…</lang>` tags.
+    /// - `v7`: Velora v7 canonical schema (`experiments/v7/eval/SPEC.md`), adding `<app>` and optional `<terms>` on dictate.
+    public enum PromptFormat: String, Sendable { case v53, v6, v7 }
 
     public static func promptFormat(modelDirectory: URL) -> PromptFormat {
         let marker = modelDirectory.appendingPathComponent("velora_format.txt")
         let value = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value == "v6" ? .v6 : .v53
+        switch value {
+        case "v7": return .v7
+        case "v6": return .v6
+        default: return .v53
+        }
     }
 
     /// v6 dictate-mode system prompt (byte-identical to MODE_LINE["dictate"] in experiments/v6/sft_data.py).
@@ -61,6 +66,19 @@ public enum SpeculativePolishAssets {
 
     /// v6 translate-mode system prompt (byte-identical to MODE_LINE["translate"] in experiments/v6/sft_data.py).
     public static let v6TranslateSystemPrompt = "Translate the text into the target language faithfully and naturally, keeping tone and every detail."
+
+    /// v7 dictate-mode system prompt (byte-identical to `experiments/v7/eval/SPEC.md` §2.1).
+    public static let v7DictateSystemPrompt = "Rewrite the dictated speech transcript as clean written text: remove fillers, "
+        + "repetitions and false starts, apply the speaker's self-corrections, fix obvious recognition errors "
+        + "(using <terms> only when the speech clearly matches), format explicit lists and paragraphs appropriately, "
+        + "keep the meaning and tone for <app>, add nothing."
+
+    /// v7 command-mode system prompt (byte-identical to `experiments/v7/eval/SPEC.md` §2.1).
+    public static let v7CommandSystemPrompt = "Apply the spoken instruction to the selected text (or write new text if nothing is selected). "
+        + "First line: <delivery>replace|insert|notify</delivery>; then the result."
+
+    /// v7 translate-mode system prompt (byte-identical to `experiments/v7/eval/SPEC.md` §2.1).
+    public static let v7TranslateSystemPrompt = "Translate the text into the target language faithfully and naturally, keeping tone, formatting, and every detail."
 
     /// `zh` when Han characters make up at least 30% of the units (each Han character, each Latin word), else `en`.
     /// Counting Latin words rather than letters keeps Chinese with English terms ("打开 Xcode 的 build settings") as `zh`.
@@ -79,10 +97,26 @@ public enum SpeculativePolishAssets {
         return units > 0 && Double(han) / Double(units) >= 0.3 ? "zh" : "en"
     }
 
-    public static func userMessage(transcript: String, format: PromptFormat) -> String {
+    public static func userMessage(
+        transcript: String,
+        format: PromptFormat,
+        context: PolishContext = PolishContext()
+    ) -> String {
         switch format {
-        case .v53: return userMessage(transcript: transcript)
-        case .v6: return "<mode>dictate</mode><lang>\(languageTag(transcript: transcript))</lang>\n<transcript>\(transcript)</transcript>"
+        case .v53:
+            return userMessage(transcript: transcript)
+        case .v6:
+            return "<mode>dictate</mode><lang>\(languageTag(transcript: transcript))</lang>\n<transcript>\(transcript)</transcript>"
+        case .v7:
+            let lang = languageTag(transcript: transcript)
+            let cleanedTerms = context.terms
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let header = "<mode>dictate</mode><lang>\(lang)</lang><app>\(context.app.rawValue)</app>\n"
+            if cleanedTerms.isEmpty {
+                return "\(header)<transcript>\(transcript)</transcript>"
+            }
+            return "\(header)<terms>\(cleanedTerms.joined(separator: ", "))</terms>\n<transcript>\(transcript)</transcript>"
         }
     }
 
@@ -275,11 +309,74 @@ public struct PolishResult: Sendable, Equatable {
     }
 }
 
+/// Canonical v7 `<app>` category (`experiments/v7/eval/SPEC.md` §2.2).
+public enum VeloraAppCategory: String, CaseIterable, Identifiable, Sendable, Codable {
+    case chat
+    case email
+    case doc
+    case code
+    case search
+    case general
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .chat: return "即时沟通 (Chat)"
+        case .email: return "邮件 (Email)"
+        case .doc: return "文档与笔记 (Doc)"
+        case .code: return "代码与终端 (Code)"
+        case .search: return "搜索与启动器 (Search)"
+        case .general: return "通用 (General)"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .chat: return "Chat"
+        case .email: return "Email"
+        case .doc: return "Doc"
+        case .code: return "Code"
+        case .search: return "Search"
+        case .general: return "General"
+        }
+    }
+
+    public var styleDescription: String {
+        switch self {
+        case .chat: return "自然简洁，保留口语节奏，避免过度书面化"
+        case .email: return "礼貌清晰，保留段落层次与收尾措辞"
+        case .doc: return "结构分明，支持要点列表与分段排版"
+        case .code: return "严格保留代码标识符、CLI 命令、路径与英文术语"
+        case .search: return "精简关键词，不把提问当作对话去回答"
+        case .general: return "默认平衡风格，忠实还原原意与格式"
+        }
+    }
+}
+
+/// Optional per-utterance context passed to v7 polishers (`<app>` + `<terms>`).
+public struct PolishContext: Sendable, Equatable {
+    public var app: VeloraAppCategory
+    public var terms: [String]
+
+    public init(app: VeloraAppCategory = .general, terms: [String] = []) {
+        self.app = app
+        self.terms = terms
+    }
+}
+
 /// Regenerates the polished text for a full transcript, optionally verifying
 /// a draft (the previous output's tokens). Implementations serialize calls and
 /// stop with `CancellationError` when the calling task is cancelled.
 public protocol DraftPolisher: Sendable {
     func polish(transcript: String, draft: [Int]?) async throws -> PolishResult
+    func polish(transcript: String, draft: [Int]?, context: PolishContext) async throws -> PolishResult
+}
+
+public extension DraftPolisher {
+    func polish(transcript: String, draft: [Int]?, context: PolishContext) async throws -> PolishResult {
+        try await polish(transcript: transcript, draft: draft)
+    }
 }
 
 /// How a v6 command-mode response should be delivered to the user:

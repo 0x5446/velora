@@ -52,6 +52,7 @@ public actor RollingComposer {
     }
 
     private let polisher: any DraftPolisher
+    private let context: PolishContext
     private let clock = ContinuousClock()
     private let origin: ContinuousClock.Instant
     private var trace = Trace()
@@ -62,8 +63,9 @@ public actor RollingComposer {
     private var recorded = Set<Int>()
     private var committed = false
 
-    public init(polisher: any DraftPolisher) {
+    public init(polisher: any DraftPolisher, context: PolishContext = PolishContext()) {
         self.polisher = polisher
+        self.context = context
         self.origin = ContinuousClock.now
     }
 
@@ -103,7 +105,7 @@ public actor RollingComposer {
         let id = nextID
         trace.started += 1
         do {
-            let result = try await polisher.polish(transcript: finalTranscript, draft: latest?.result.tokens)
+            let result = try await polisher.polish(transcript: finalTranscript, draft: latest?.result.tokens, context: context)
             recorded.insert(id)
             trace.finished += 1
             return finish(result, source: "regenerated", since: commitStart)
@@ -138,10 +140,11 @@ public actor RollingComposer {
         let id = nextID
         let draft = latest?.result.tokens
         let polisher = polisher
+        let context = context
         let task = Task {
             if let previous { _ = await previous.result }
             try Task.checkCancellation()
-            return try await polisher.polish(transcript: transcript, draft: draft)
+            return try await polisher.polish(transcript: transcript, draft: draft, context: context)
         }
         inFlight = InFlight(id: id, transcript: transcript, task: task)
         trace.started += 1

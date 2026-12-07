@@ -21,7 +21,8 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let dictationController = MacDictationController()
     private let hotKeyCenter = MacGlobalHotKeyCenter()
     private var statusItem: NSStatusItem?
-    private var settingsWindow: NSWindow?
+    private var workspaceWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
     private var observers: [NSObjectProtocol] = []
     private var debugBridge: MacDebugBridge?
 
@@ -57,6 +58,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.refreshStatusIcon()
             }
         })
+
+        // Present 3-step onboarding ONLY for brand-new installs that have not
+        // yet completed onboarding AND lack Accessibility permission. Existing
+        // users keep silent menu-bar-only startup.
+        if !MacOnboardingState.isCompleted && !AXIsProcessTrusted() {
+            showOnboardingWindow()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -148,7 +156,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        menu.addItem(menuItem("设置…", #selector(showSettingsWindow), key: ","))
+        menu.addItem(menuItem("打开 Velora 工作台…", #selector(showSettingsWindow), key: ","))
         if MacDeveloperModeStore.shared.isEnabled {
             menu.addItem(developerMenuItem())
         }
@@ -261,21 +269,43 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showSettingsWindow() {
-        if settingsWindow == nil {
-            let hosting = NSHostingController(rootView: MacSettingsView())
-            hosting.sizingOptions = .preferredContentSize
+        if workspaceWindow == nil {
+            let root = MacWorkspaceView(onOpenOnboarding: { [weak self] in
+                self?.showOnboardingWindow()
+            })
+            let hosting = NSHostingController(rootView: root)
             let window = NSWindow(contentViewController: hosting)
-            window.title = "\(MacControllerCopy.name) 设置"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.title = MacControllerCopy.name
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.minSize = NSSize(width: 760, height: 540)
+            window.setContentSize(NSSize(width: 860, height: 620))
             window.isReleasedWhenClosed = false
             window.center()
-            settingsWindow = window
+            workspaceWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
-        if settingsWindow?.isMiniaturized == true {
-            settingsWindow?.deminiaturize(nil)
+        if workspaceWindow?.isMiniaturized == true {
+            workspaceWindow?.deminiaturize(nil)
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        workspaceWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func showOnboardingWindow() {
+        if onboardingWindow == nil {
+            let root = MacOnboardingView(onComplete: { [weak self] in
+                self?.onboardingWindow?.close()
+            })
+            let hosting = NSHostingController(rootView: root)
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "欢迎使用 \(MacControllerCopy.name)"
+            window.styleMask = [.titled, .closable]
+            window.setContentSize(NSSize(width: 600, height: 490))
+            window.isReleasedWhenClosed = false
+            window.center()
+            onboardingWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        onboardingWindow?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -908,11 +938,12 @@ final class MacDictationController {
         // partial hypotheses stream to the HUD.
         detachSpeculativeSession()?.cancel()
         detachCommandSession()?.cancel()
-        let asrHotwords = quickASRHotwords()
+        let quickContext = quickASRAndPolishContext()
         if (settings.mode == .input || settings.mode == .translate),
            MacSpeculativePolishSettings.isEnabled,
            let session = MacSpeculativeEngines.shared.makeSession(
-               hotwords: asrHotwords,
+               hotwords: quickContext.hotwords,
+               context: quickContext.polishContext,
                onPartial: { [weak self] text in
                    Task { @MainActor in
                        self?.floatingPanel.updateLiveTranscript(text)
@@ -1696,7 +1727,14 @@ final class MacDictationController {
     }
 
     private func quickASRHotwords() -> [String] {
-        let screen = MacContextProvider.quickScreenContext()
+        quickASRAndPolishContext().hotwords
+    }
+
+    private func quickASRAndPolishContext() -> (hotwords: [String], polishContext: PolishContext) {
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let privacyBlocked = MacLearningPrivacy.focusedBlockReason(bundleID: bundleID) != nil
+        let screen = privacyBlocked ? (windowTitle: "", nearbyText: "") : MacContextProvider.quickScreenContext()
+        let appCategory = MacAppStyleStore.shared.resolve(bundleID: bundleID, windowTitle: screen.windowTitle)
         let glossary: [HotwordCandidate]
         if let store = memoryStore {
             glossary = store.listTerms()
@@ -1706,12 +1744,14 @@ final class MacDictationController {
         } else {
             glossary = []
         }
-        return ScreenTermExtractor.extract(
+        let hotwords = ScreenTermExtractor.extract(
             windowTitle: screen.windowTitle,
             nearbyText: screen.nearbyText,
             glossary: glossary,
             limit: 20
         )
+        let contextTerms = privacyBlocked ? [] : Array(hotwords.prefix(12))
+        return (hotwords, PolishContext(app: appCategory, terms: contextTerms))
     }
 
     private func swapPendingReviewLanguages() {

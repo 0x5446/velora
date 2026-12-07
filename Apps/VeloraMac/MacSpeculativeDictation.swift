@@ -170,6 +170,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     /// A new dictation / two-step-translate session, or nil while the engines are not ready.
     func makeSession(
         hotwords: [String] = [],
+        context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacSpeculativeSession? {
         let engines = lock.withLock { (recognizer, polisher) }
@@ -178,6 +179,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
             recognizer: recognizer,
             polisher: polisher,
             hotwords: hotwords,
+            context: context,
             onPartial: onPartial
         )
     }
@@ -338,10 +340,11 @@ final class MacSpeculativeSession: @unchecked Sendable {
         recognizer: XASRRecognizer,
         polisher: any DraftPolisher,
         hotwords: [String] = [],
+        context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) {
         self.recognizer = recognizer
-        let composer = RollingComposer(polisher: polisher)
+        let composer = RollingComposer(polisher: polisher, context: context)
         self.composer = composer
         let events = recognizer.start(sampleRate: 16_000, hotwords: hotwords)
         feeder = Task {

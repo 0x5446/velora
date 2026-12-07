@@ -54,6 +54,13 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 return nil
             }
             let format = SpeculativePolishAssets.promptFormat(modelDirectory: directory)
+            if format == .v7 {
+                var config = Configuration(modelDirectory: directory, systemPrompt: SpeculativePolishAssets.v7DictateSystemPrompt)
+                config.format = .v7
+                config.baseDraftTokens = 127
+                config.maxDraftTokens = 255
+                return config
+            }
             if format == .v6 {
                 var config = Configuration(modelDirectory: directory, systemPrompt: SpeculativePolishAssets.v6DictateSystemPrompt)
                 config.format = .v6
@@ -69,7 +76,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
     }
 
     public let configuration: Configuration
-    public var supportsV6Modes: Bool { configuration.format == .v6 }
+    public var supportsV6Modes: Bool { configuration.format == .v6 || configuration.format == .v7 }
     private let lock = NSLock()
     private var loadTask: Task<ModelContainer, Error>?
     private let decodeState = DecodeState()
@@ -92,15 +99,23 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
     }
 
     public func polish(transcript: String, draft: [Int]?) async throws -> PolishResult {
+        try await polish(transcript: transcript, draft: draft, context: PolishContext())
+    }
+
+    public func polish(transcript: String, draft: [Int]?, context: PolishContext) async throws -> PolishResult {
         try await runGeneration(
             systemPrompt: configuration.systemPrompt,
-            userMessage: SpeculativePolishAssets.userMessage(transcript: transcript, format: configuration.format),
+            userMessage: SpeculativePolishAssets.userMessage(
+                transcript: transcript,
+                format: configuration.format,
+                context: context
+            ),
             draft: draft ?? [],
             usePromptLookup: configuration.enablePromptLookup
         )
     }
 
-    /// Step 2 of two-step translate (v6 model): translates polished source text.
+    /// Step 2 of two-step translate (v6/v7 model): translates polished source text.
     public func translate(text: String, sourceLanguage: String, targetLanguage: String) async throws -> PolishResult {
         try await translateStream(text: text, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, onPartial: nil)
     }
@@ -113,11 +128,14 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         targetLanguage: String,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PolishResult {
-        guard configuration.format == .v6 else {
+        guard supportsV6Modes else {
             throw PipelineError.unsupportedMode("v6_model_required_for_mlx_translate")
         }
+        let systemPrompt = configuration.format == .v7
+            ? SpeculativePolishAssets.v7TranslateSystemPrompt
+            : SpeculativePolishAssets.v6TranslateSystemPrompt
         return try await runGeneration(
-            systemPrompt: SpeculativePolishAssets.v6TranslateSystemPrompt,
+            systemPrompt: systemPrompt,
             userMessage: SpeculativePolishAssets.translateUserMessage(
                 text: text,
                 sourceLanguage: sourceLanguage,
@@ -129,15 +147,18 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         )
     }
 
-    /// v6 command mode: applies a spoken instruction to the selected text (or
+    /// v6/v7 command mode: applies a spoken instruction to the selected text (or
     /// drafts/answers when `selection` is empty) and parses `<delivery>`.
     public func runCommand(selection: String, instruction: String, language: String? = nil) async throws -> CommandResult {
-        guard configuration.format == .v6 else {
+        guard supportsV6Modes else {
             throw PipelineError.unsupportedMode("v6_model_required_for_mlx_command")
         }
+        let systemPrompt = configuration.format == .v7
+            ? SpeculativePolishAssets.v7CommandSystemPrompt
+            : SpeculativePolishAssets.v6CommandSystemPrompt
         let hasSelection = !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let raw = try await runGeneration(
-            systemPrompt: SpeculativePolishAssets.v6CommandSystemPrompt,
+            systemPrompt: systemPrompt,
             userMessage: SpeculativePolishAssets.commandUserMessage(
                 selection: selection,
                 instruction: instruction,

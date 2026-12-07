@@ -336,6 +336,23 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     #expect(!buf.contains("▁"))
 }
 
+@Test func v7PromptFormatMatchesCanonicalSpecContract() {
+    let withTerms = SpeculativePolishAssets.userMessage(
+        transcript: "测试一下 Gemini",
+        format: .v7,
+        context: PolishContext(app: .code, terms: ["Gemini", "Velora"])
+    )
+    #expect(withTerms == "<mode>dictate</mode><lang>zh</lang><app>code</app>\n<terms>Gemini, Velora</terms>\n<transcript>测试一下 Gemini</transcript>")
+
+    let withoutTerms = SpeculativePolishAssets.userMessage(
+        transcript: "hello world",
+        format: .v7,
+        context: PolishContext(app: .chat, terms: [])
+    )
+    #expect(withoutTerms == "<mode>dictate</mode><lang>en</lang><app>chat</app>\n<transcript>hello world</transcript>")
+    #expect(!withoutTerms.contains("<terms>"))
+}
+
 @Test func streamingTranscriptPreviewCombinesConfirmedAndPartialTail() {
     var transcript = StreamingTranscript()
     #expect(transcript.preview(with: "hello") == "hello")
@@ -371,4 +388,38 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     try FileManager.default.removeItem(at: root.appendingPathComponent("Models/polish-mlx-1.7b"))
     #expect(!SpeculativePolishAssets.isProfileInstalled(.fast, environment: env))
     #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .fast, environment: env)?.lastPathComponent == "polish-mlx")
+}
+
+@Test func appCategoryClassifierMapsBundlesBrowsersAndOverrides() {
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.electron.lark") == .chat)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.apple.mail") == .email)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "notion.id") == .doc)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.todesktop.230313mzl4w4u92") == .code)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.raycast.macos") == .search)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.apple.Safari", windowTitle: "Inbox - Gmail") == .email)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.google.Chrome", windowTitle: "velora/pulls - GitHub") == .code)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.google.Chrome", windowTitle: "Q4 Planning - Google Docs") == .doc)
+    #expect(VeloraAppCategoryClassifier.classify(bundleIdentifier: "com.google.Chrome", windowTitle: "Random Page") == .general)
+    #expect(
+        VeloraAppCategoryClassifier.classify(
+            bundleIdentifier: "com.electron.lark",
+            overrides: ["com.electron.lark": .email]
+        ) == .email
+    )
+}
+
+@Test func textDiffHighlightsBilingualCorrectionsAndSuggestsDictionaryPairs() {
+    let segs = VeloraTextDiff.diff(
+        raw: "今天测试一下 gymna 的 Google AI pro",
+        polished: "今天测试一下 Gemini 的 Google AI Pro"
+    )
+    #expect(segs.contains { $0.kind == .removed && $0.text == "gymna" })
+    #expect(segs.contains { $0.kind == .added && $0.text == "Gemini" })
+
+    let pairs = VeloraTextDiff.suggestedDictionaryPairs(
+        raw: "今天测试一下 gymna 的 Google AI pro",
+        polished: "今天测试一下 Gemini 的 Google AI Pro"
+    )
+    #expect(pairs.contains(VeloraTextDiff.CorrectionPair(from: "gymna", to: "Gemini")))
+    #expect(pairs.contains(VeloraTextDiff.CorrectionPair(from: "pro", to: "Pro")))
 }

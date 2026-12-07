@@ -72,6 +72,13 @@ struct MacComposeObservability: Sendable {
 /// (hotword/glossary evolution). Result text stays on this machine, same
 /// privacy tier as History; nothing here is ever logged or sent anywhere.
 enum MacCorrectionJournal {
+    static let didRecordNotification = Notification.Name("velora.correctionJournal.didRecord")
+
+    static var journalFileURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Velora/corrections.jsonl")
+    }
+
     static func recordIfEdited(
         review: MacPendingTranslationReview,
         editedSource: String,
@@ -237,6 +244,9 @@ enum MacCorrectionJournal {
             try? handle.write(contentsOf: Data((line + "\n").utf8))
         } else {
             try? Data((line + "\n").utf8).write(to: file)
+        }
+        Task { @MainActor in
+            NotificationCenter.default.post(name: Self.didRecordNotification, object: nil)
         }
     }
 }

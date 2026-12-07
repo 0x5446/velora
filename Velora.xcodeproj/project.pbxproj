@@ -10,10 +10,12 @@
 		05C0CAC20748C60320B544A0 /* VeloraMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD948E02EB19B1F0AA71F74 /* VeloraMacApp.swift */; };
 		07D70D5901F032D2AB72B299 /* MacClipboardAndInsertion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2165A353946CBC91093C95AD /* MacClipboardAndInsertion.swift */; };
 		08871FE349F9B2245C139D2C /* VeloraXASR in Frameworks */ = {isa = PBXBuildFile; productRef = 747E24B2362B8AC21E72F101 /* VeloraXASR */; };
+		201BA93BACADA1F315D1AEE4 /* MacOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 112DCAB6871D88F27207FDEB /* MacOnboardingView.swift */; };
 		28E45AAE8F6F624807B242E6 /* MacGlobalHotKeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0BEF0EA858F46422D0CEDE3 /* MacGlobalHotKeyCenter.swift */; };
 		2C627C4D5E0DA9C2E5FFC87B /* Velora in Frameworks */ = {isa = PBXBuildFile; productRef = A97C82CF642E0D002B8B1956 /* Velora */; };
 		2CD3A8D3990F3BFDE2B6454E /* MacOverlayPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E1B5D66B826D76B711948F /* MacOverlayPanels.swift */; };
 		3E43A03D7403E830BA90EA54 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CA10A53132B4BA9DF8EF533A /* Assets.xcassets */; };
+		41FF21C8334873306D8199A5 /* MacWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED92FA4DCFF327216C846861 /* MacWorkspaceView.swift */; };
 		453F17C5AF600FEB309DCC0C /* VeloraKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9545F761AB24D97926A5A619 /* VeloraKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		46B85E19B2B882AB9E98C169 /* MacLearningSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B7EAE81CD7DA05DD8A5A75 /* MacLearningSettings.swift */; };
 		566DD99FE1EB07DA8EF3F889 /* MacPostInsertObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9F6F2F566A29E56B1D054A /* MacPostInsertObserver.swift */; };
@@ -30,7 +32,9 @@
 		D151554864E4B40D0E14BC8F /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31BEB5C2C5B8F2B49ACFE09 /* KeyboardViewController.swift */; };
 		D72B8ECC7C15C38AC780DE63 /* VeloraMLX in Frameworks */ = {isa = PBXBuildFile; productRef = E0AB61EAED72A02B08513841 /* VeloraMLX */; };
 		EC8BE8907F35FBF94AC67224 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A18BD72FCEAE009D56F6C36 /* Assets.xcassets */; };
+		EF1C74C4AEDEA8232598F2D0 /* MacAppStyleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCF9508183F2A496ACF0CDB7 /* MacAppStyleStore.swift */; };
 		EF28F65B86D14C8169380DFC /* MacSystemInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 142347E1EA2B889E947AA263 /* MacSystemInputController.swift */; };
+		FB930090D06CB5DB4D0E747D /* MacHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2674A6321194D9C148855F /* MacHistoryStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -62,6 +66,7 @@
 		09068E3EC860A09976ADCF37 /* VeloraiOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VeloraiOS.entitlements; sourceTree = "<group>"; };
 		0B4113597C550ED8DE13029C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		0C9F6F2F566A29E56B1D054A /* MacPostInsertObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPostInsertObserver.swift; sourceTree = "<group>"; };
+		112DCAB6871D88F27207FDEB /* MacOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOnboardingView.swift; sourceTree = "<group>"; };
 		142347E1EA2B889E947AA263 /* MacSystemInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSystemInputController.swift; sourceTree = "<group>"; };
 		18E1B5D66B826D76B711948F /* MacOverlayPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacOverlayPanels.swift; sourceTree = "<group>"; };
 		2165A353946CBC91093C95AD /* MacClipboardAndInsertion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacClipboardAndInsertion.swift; sourceTree = "<group>"; };
@@ -69,6 +74,7 @@
 		43C19FEF6F629D5765D3A775 /* Velora */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Velora; path = Velora; sourceTree = SOURCE_ROOT; };
 		5A18BD72FCEAE009D56F6C36 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		68061691A8881312E0047E96 /* VeloraiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeloraiOSApp.swift; sourceTree = "<group>"; };
+		6D2674A6321194D9C148855F /* MacHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHistoryStore.swift; sourceTree = "<group>"; };
 		73A098DC95318E22319D318D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		82F1282D865D3ADDE6BDC204 /* Velora.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Velora.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D772ED98747838477FB5BB9 /* MacDebugBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDebugBridge.swift; sourceTree = "<group>"; };
@@ -81,7 +87,9 @@
 		B8B7EAE81CD7DA05DD8A5A75 /* MacLearningSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLearningSettings.swift; sourceTree = "<group>"; };
 		C469D885F983D6C951AA5084 /* MacCorrectionJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCorrectionJournal.swift; sourceTree = "<group>"; };
 		CA10A53132B4BA9DF8EF533A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CCF9508183F2A496ACF0CDB7 /* MacAppStyleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppStyleStore.swift; sourceTree = "<group>"; };
 		DA6C8E65D51FB96316F97CCE /* MacDeveloperMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDeveloperMode.swift; sourceTree = "<group>"; };
+		ED92FA4DCFF327216C846861 /* MacWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWorkspaceView.swift; sourceTree = "<group>"; };
 		FB45C326B351948D95487A38 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		FDD948E02EB19B1F0AA71F74 /* VeloraMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeloraMacApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -140,17 +148,21 @@
 			children = (
 				CA10A53132B4BA9DF8EF533A /* Assets.xcassets */,
 				73A098DC95318E22319D318D /* Info.plist */,
+				CCF9508183F2A496ACF0CDB7 /* MacAppStyleStore.swift */,
 				2165A353946CBC91093C95AD /* MacClipboardAndInsertion.swift */,
 				C469D885F983D6C951AA5084 /* MacCorrectionJournal.swift */,
 				8D772ED98747838477FB5BB9 /* MacDebugBridge.swift */,
 				DA6C8E65D51FB96316F97CCE /* MacDeveloperMode.swift */,
 				B0BEF0EA858F46422D0CEDE3 /* MacGlobalHotKeyCenter.swift */,
+				6D2674A6321194D9C148855F /* MacHistoryStore.swift */,
 				226A68B828E93B249A625B5F /* MacHotKeySettings.swift */,
 				B8B7EAE81CD7DA05DD8A5A75 /* MacLearningSettings.swift */,
+				112DCAB6871D88F27207FDEB /* MacOnboardingView.swift */,
 				18E1B5D66B826D76B711948F /* MacOverlayPanels.swift */,
 				0C9F6F2F566A29E56B1D054A /* MacPostInsertObserver.swift */,
 				03272EF7ECCBF11028D46AD7 /* MacSpeculativeDictation.swift */,
 				142347E1EA2B889E947AA263 /* MacSystemInputController.swift */,
+				ED92FA4DCFF327216C846861 /* MacWorkspaceView.swift */,
 				FDD948E02EB19B1F0AA71F74 /* VeloraMacApp.swift */,
 			);
 			name = VeloraMac;
@@ -343,17 +355,21 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EF1C74C4AEDEA8232598F2D0 /* MacAppStyleStore.swift in Sources */,
 				07D70D5901F032D2AB72B299 /* MacClipboardAndInsertion.swift in Sources */,
 				59E191E34855C5CFEFD0C4EE /* MacCorrectionJournal.swift in Sources */,
 				5DECED7B0FBEA40879CA2A47 /* MacDebugBridge.swift in Sources */,
 				6EBA2CDEB1AC284201E639F2 /* MacDeveloperMode.swift in Sources */,
 				28E45AAE8F6F624807B242E6 /* MacGlobalHotKeyCenter.swift in Sources */,
+				FB930090D06CB5DB4D0E747D /* MacHistoryStore.swift in Sources */,
 				8ED3F81F5C9DFC6485D20A40 /* MacHotKeySettings.swift in Sources */,
 				46B85E19B2B882AB9E98C169 /* MacLearningSettings.swift in Sources */,
+				201BA93BACADA1F315D1AEE4 /* MacOnboardingView.swift in Sources */,
 				2CD3A8D3990F3BFDE2B6454E /* MacOverlayPanels.swift in Sources */,
 				566DD99FE1EB07DA8EF3F889 /* MacPostInsertObserver.swift in Sources */,
 				90B970FB20826AC135A6E485 /* MacSpeculativeDictation.swift in Sources */,
 				EF28F65B86D14C8169380DFC /* MacSystemInputController.swift in Sources */,
+				41FF21C8334873306D8199A5 /* MacWorkspaceView.swift in Sources */,
 				93E0673C1AB87BF14A0091FE /* PrototypePipelineViewModel.swift in Sources */,
 				05C0CAC20748C60320B544A0 /* VeloraMacApp.swift in Sources */,
 			);
