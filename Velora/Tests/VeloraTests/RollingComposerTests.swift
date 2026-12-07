@@ -306,3 +306,32 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     #expect(result.targetText == nil)
     #expect(result.warnings.isEmpty)
 }
+
+@Test func polishProfileResolvesDedicatedDirectoryAndFallsBack() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("velora-profile-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func makeModel(_ name: String) throws {
+        let dir = root.appendingPathComponent("Models/\(name)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for file in ["config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"] {
+            try Data("{}".utf8).write(to: dir.appendingPathComponent(file))
+        }
+    }
+
+    try makeModel("polish-mlx")
+    try makeModel("polish-mlx-4b")
+    try makeModel("polish-mlx-1.7b")
+    let env = ["VELORA_SENSEVOICE_ROOT": root.path]
+
+    #expect(SpeculativePolishAssets.isProfileInstalled(.quality, environment: env))
+    #expect(SpeculativePolishAssets.isProfileInstalled(.fast, environment: env))
+    #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .quality, environment: env)?.lastPathComponent == "polish-mlx-4b")
+    #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .fast, environment: env)?.lastPathComponent == "polish-mlx-1.7b")
+
+    // Removing fast directory falls back cleanly to shared polish-mlx.
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Models/polish-mlx-1.7b"))
+    #expect(!SpeculativePolishAssets.isProfileInstalled(.fast, environment: env))
+    #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .fast, environment: env)?.lastPathComponent == "polish-mlx")
+}

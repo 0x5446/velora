@@ -35,9 +35,13 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         /// from the bundled v3.3 resource (or v6 one-line system prompt when
         /// `velora_format.txt` says `v6`). Nil when no model is installed.
         public static func resolvedDefault(
+            profile: SpeculativePolishProfile? = nil,
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> Configuration? {
-            guard let directory = SpeculativePolishAssets.resolvedModelDirectory(environment: environment) else {
+            guard let directory = SpeculativePolishAssets.resolvedModelDirectory(
+                profile: profile,
+                environment: environment
+            ) else {
                 return nil
             }
             let format = SpeculativePolishAssets.promptFormat(modelDirectory: directory)

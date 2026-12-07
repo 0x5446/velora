@@ -41,6 +41,9 @@ struct MacSettingsView: View {
     @State private var systemProbeStatus = ""
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
     @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
+    @AppStorage(MacSpeculativePolishSettings.modelProfileKey) private var polishModelProfileRaw = SpeculativePolishProfile.quality.rawValue
+    @State private var loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
+    @State private var isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
     @AppStorage(MacLearningSettings.learningEnabledKey) private var learningEnabled = true
     @AppStorage(MacLearningSettings.audioRetentionKey) private var retainAudioClips = false
     @AppStorage("velora.settings.dictionaryExpanded") private var dictionaryExpanded = false
@@ -82,6 +85,10 @@ struct MacSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: MacHotKeyStore.didChangeNotification)) { _ in
             hotKeys.reload()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MacSpeculativeEngines.didChangeNotification)) { _ in
+            loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
+            isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
         }
         .onChange(of: viewModel.asrModelMode) { _, newMode in
             Task {
@@ -164,7 +171,29 @@ struct MacSettingsView: View {
 
     private var performanceSection: some View {
         Section {
-            Toggle("润色模型常驻内存", isOn: $keepModelResident)
+            Picker("端侧润色模型", selection: polishModelProfileBinding) {
+                Text("4B 质量档").tag(SpeculativePolishProfile.quality)
+                Text("1.7B 极速档").tag(SpeculativePolishProfile.fast)
+            }
+            .pickerStyle(.segmented)
+            HStack(spacing: 6) {
+                if isLoadingPolishModel {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在切换并预热模型…")
+                } else if let loadedPolishModelName {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.veloraAccent)
+                    Text("当前已加载：\(loadedPolishModelName)")
+                } else {
+                    Text(SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile)
+                        ? "模型已就绪，首次听写自动加载"
+                        : "未检测到该档位独立权重，将自动回退到默认模型")
+                }
+            }
+            .font(VeloraFont.caption(11))
+            .foregroundStyle(Color.veloraInkSecondary)
+            Toggle("润色模型常驻内存（旧链路 Ollama）", isOn: $keepModelResident)
                 .onChange(of: keepModelResident) { _, enabled in
                     if enabled {
                         // Pin the model right away instead of on the next
@@ -175,9 +204,11 @@ struct MacSettingsView: View {
                     }
                 }
         } header: {
-            Text("性能")
+            Text("性能与模型")
         } footer: {
-            Text("开启后模型常驻内存（约 6GB），闲置多久后的第一次上屏都无需等待模型加载。关闭时，Velora 会在你开始说话的同时预热模型来掩盖加载耗时。")
+            Text(selectedPolishProfile == .quality
+                ? "4B 质量档（3.0 GB）：ASR 纠错与润色准确率最高（超越云端上一代），日常 20–40 秒口述约 350–585 ms 上屏，切换即时热加载无需重启。"
+                : "1.7B 极速档（1.7 GB）：响应最快（端到端 p50 约 489 ms），内存占用更低，切换即时热加载无需重启。")
         }
     }
 
@@ -385,6 +416,23 @@ struct MacSettingsView: View {
     private enum MacInsertSide: Hashable {
         case source
         case target
+    }
+
+    private var selectedPolishProfile: SpeculativePolishProfile {
+        SpeculativePolishProfile(rawValue: polishModelProfileRaw) ?? .quality
+    }
+
+    private var polishModelProfileBinding: Binding<SpeculativePolishProfile> {
+        Binding(
+            get: { selectedPolishProfile },
+            set: { newProfile in
+                guard newProfile != selectedPolishProfile else { return }
+                polishModelProfileRaw = newProfile.rawValue
+                if speculativePolishEnabled {
+                    MacSpeculativeEngines.shared.reloadForCurrentProfile()
+                }
+            }
+        )
     }
 
     private var insertSide: MacInsertSide {

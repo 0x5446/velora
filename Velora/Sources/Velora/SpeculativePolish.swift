@@ -17,6 +17,8 @@ public enum SpeculativePolishAssets {
     /// upgrades the app without moving the v5.3 fallback.
     public static let modelDirectoryNames = [
         "polish-mlx",
+        "polish-mlx-4b",
+        "polish-mlx-1.7b",
         "qwen3-1_7b-v6-mlx-4bit",
         modelName,
     ]
@@ -119,35 +121,94 @@ public enum SpeculativePolishAssets {
     }
 
     /// Locates the model like the other local engines: `VELORA_POLISH_MODEL_DIR`,
-    /// else `Models/<name>` (v6/override before v5.3) under `VELORA_SENSEVOICE_ROOT`,
-    /// the current directory, or ~/workspace/velora. Nil when no complete model exists.
+    /// else `Models/<name>` (profile-preferred or default priority order) under
+    /// `VELORA_SENSEVOICE_ROOT`, the current directory, or ~/workspace/velora.
+    /// Nil when no complete model exists.
     public static func resolvedModelDirectory(
+        profile: SpeculativePolishProfile? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL? {
         let home = NSHomeDirectory()
         var candidates = [environment["VELORA_POLISH_MODEL_DIR"]].compactMap { $0 }
-        let roots = [
-            environment["VELORA_SENSEVOICE_ROOT"],
-            FileManager.default.currentDirectoryPath,
-            "\(home)/workspace/velora",
-        ].compactMap { $0 }
+        let names = profile?.preferredDirectoryNames ?? modelDirectoryNames
+        let roots = searchRoots(environment: environment, home: home)
         for root in roots {
-            for name in modelDirectoryNames {
+            for name in names {
                 candidates.append("\(root)/Models/\(name)")
             }
         }
 
-        let required = ["config.json", "tokenizer.json", "tokenizer_config.json"]
         for path in candidates {
-            let fm = FileManager.default
-            let complete = required.allSatisfy { fm.fileExists(atPath: "\(path)/\($0)") }
-            let hasWeights = (try? fm.contentsOfDirectory(atPath: path))?
-                .contains { $0.hasSuffix(".safetensors") } ?? false
-            if complete, hasWeights {
+            if isCompleteModelDirectory(path) {
                 return URL(fileURLWithPath: path)
             }
         }
         return nil
+    }
+
+    /// True when the profile's dedicated model directory (`Models/polish-mlx-4b` or
+    /// `Models/polish-mlx-1.7b`) exists and contains complete weights & tokenizer files
+    /// in the active models root (`VELORA_SENSEVOICE_ROOT` when set, else default roots).
+    public static func isProfileInstalled(
+        _ profile: SpeculativePolishProfile,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        let roots: [String]
+        if let explicitRoot = environment["VELORA_SENSEVOICE_ROOT"], !explicitRoot.isEmpty {
+            roots = [explicitRoot]
+        } else {
+            roots = searchRoots(environment: environment, home: NSHomeDirectory())
+        }
+        for root in roots {
+            if isCompleteModelDirectory("\(root)/Models/\(profile.dedicatedDirectoryName)") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func searchRoots(environment: [String: String], home: String) -> [String] {
+        [
+            environment["VELORA_SENSEVOICE_ROOT"],
+            FileManager.default.currentDirectoryPath,
+            "\(home)/workspace/velora",
+        ].compactMap { $0 }
+    }
+
+    private static func isCompleteModelDirectory(_ path: String) -> Bool {
+        let fm = FileManager.default
+        let required = ["config.json", "tokenizer.json", "tokenizer_config.json"]
+        guard required.allSatisfy({ fm.fileExists(atPath: "\(path)/\($0)") }) else { return false }
+        return (try? fm.contentsOfDirectory(atPath: path))?
+            .contains { $0.hasSuffix(".safetensors") } ?? false
+    }
+}
+
+/// User-selectable on-device polish model tier:
+/// - `quality`: 4B model (`Models/polish-mlx-4b`), highest accuracy (beats cloud C/S).
+/// - `fast`: 1.7B model (`Models/polish-mlx-1.7b`), lowest latency (~490 ms T4).
+public enum SpeculativePolishProfile: String, CaseIterable, Identifiable, Sendable, Codable {
+    case quality
+    case fast
+
+    public var id: String { rawValue }
+
+    public static let defaultsKey = "velora.speculativePolish.modelProfile"
+
+    public var dedicatedDirectoryName: String {
+        switch self {
+        case .quality: return "polish-mlx-4b"
+        case .fast: return "polish-mlx-1.7b"
+        }
+    }
+
+    public var preferredDirectoryNames: [String] {
+        switch self {
+        case .quality:
+            return ["polish-mlx-4b", "polish-mlx", "qwen3-1_7b-v6-mlx-4bit", SpeculativePolishAssets.modelName]
+        case .fast:
+            return ["polish-mlx-1.7b", "polish-mlx", "qwen3-1_7b-v6-mlx-4bit", SpeculativePolishAssets.modelName]
+        }
     }
 }
 

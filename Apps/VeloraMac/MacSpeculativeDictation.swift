@@ -9,9 +9,23 @@ import VeloraXASR
 /// SenseVoice + Ollama pipeline. Translate mode always uses the legacy path.
 enum MacSpeculativePolishSettings {
     static let enabledKey = "velora.speculativePolish.enabled"
+    static let modelProfileKey = SpeculativePolishProfile.defaultsKey
 
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    static var modelProfile: SpeculativePolishProfile {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: modelProfileKey),
+                  let parsed = SpeculativePolishProfile(rawValue: raw) else {
+                return .quality
+            }
+            return parsed
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: modelProfileKey)
+        }
     }
 }
 
@@ -20,51 +34,125 @@ enum MacSpeculativePolishSettings {
 /// loading failed) dictation uses the legacy pipeline.
 final class MacSpeculativeEngines: @unchecked Sendable {
     static let shared = MacSpeculativeEngines()
+    static let didChangeNotification = Notification.Name("velora.speculativeEngines.didChange")
 
     private let lock = NSLock()
     private var loadTask: Task<Void, Never>?
     private var recognizer: XASRRecognizer?
     private var polisher: MLXDraftPolisher?
+    private var loadedProfile: SpeculativePolishProfile?
+    private var isReloading = false
 
     /// Both models are installed (file checks only, nothing is loaded).
     static var assetsAvailable: Bool {
         XASRRecognizer.Configuration.resolvedDefault() != nil
-            && SpeculativePolishAssets.resolvedModelDirectory() != nil
+            && SpeculativePolishAssets.resolvedModelDirectory(profile: MacSpeculativePolishSettings.modelProfile) != nil
     }
 
-    /// Loads X-ASR and the polisher, then prefills the system prompt.
-    /// Idempotent; after a failed load the next call retries.
+    /// Loads X-ASR and the polisher for the currently selected profile, then prefills the system prompt.
+    /// Idempotent for the same profile; after a failed load the next call retries.
     func prewarm() {
+        let targetProfile = MacSpeculativePolishSettings.modelProfile
         lock.lock()
-        defer { lock.unlock() }
-        guard loadTask == nil else { return }
+        let alreadyLoaded = polisher != nil && loadedProfile == targetProfile && loadTask == nil
+        if alreadyLoaded || loadTask != nil {
+            lock.unlock()
+            return
+        }
+        startLoadLocked(profile: targetProfile)
+        lock.unlock()
+    }
+
+    /// Hot-swaps the MLX polish model to match `MacSpeculativePolishSettings.modelProfile`
+    /// without restarting the app or reloading X-ASR.
+    func reloadForCurrentProfile() {
+        let targetProfile = MacSpeculativePolishSettings.modelProfile
+        lock.lock()
+        if polisher != nil && loadedProfile == targetProfile && loadTask == nil {
+            lock.unlock()
+            return
+        }
+        loadTask?.cancel()
+        loadTask = nil
+        startLoadLocked(profile: targetProfile)
+        lock.unlock()
+    }
+
+    private func startLoadLocked(profile targetProfile: SpeculativePolishProfile) {
+        isReloading = true
+        postDidChange()
+        let existingRecognizer = recognizer
         loadTask = Task.detached(priority: .utility) { [self] in
             do {
                 guard let asrConfiguration = XASRRecognizer.Configuration.resolvedDefault(),
-                      let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault() else {
-                    await MacLearningDebugLog.log("speculative: models missing, legacy path stays active")
-                    lock.withLock { loadTask = nil }
+                      let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(profile: targetProfile) else {
+                    await MacLearningDebugLog.log("speculative: models missing for profile=\(targetProfile.rawValue), legacy path stays active")
+                    lock.withLock {
+                        loadTask = nil
+                        isReloading = false
+                    }
+                    postDidChange()
                     return
                 }
-                let recognizer = try XASRRecognizer(configuration: asrConfiguration)
-                let polisher = MLXDraftPolisher(configuration: polishConfiguration)
+                let loadedRecognizer: XASRRecognizer
+                if let existingRecognizer {
+                    loadedRecognizer = existingRecognizer
+                } else {
+                    loadedRecognizer = try XASRRecognizer(configuration: asrConfiguration)
+                }
+                try Task.checkCancellation()
+                let nextPolisher = MLXDraftPolisher(configuration: polishConfiguration)
                 let start = Date()
-                try await polisher.prewarm()
-                await MacLearningDebugLog.log("speculative: ready, polisher prewarm \(Int(Date().timeIntervalSince(start) * 1_000))ms")
+                try await nextPolisher.prewarm()
+                try Task.checkCancellation()
+                let resolvedName = polishConfiguration.modelDirectory.resolvingSymlinksInPath().lastPathComponent
+                await MacLearningDebugLog.log(
+                    "speculative: ready profile=\(targetProfile.rawValue) model=\(resolvedName) prewarm=\(Int(Date().timeIntervalSince(start) * 1_000))ms"
+                )
                 lock.withLock {
-                    self.recognizer = recognizer
-                    self.polisher = polisher
+                    self.recognizer = loadedRecognizer
+                    self.polisher = nextPolisher
+                    self.loadedProfile = targetProfile
+                    self.loadTask = nil
+                    self.isReloading = false
+                }
+                postDidChange()
+            } catch is CancellationError {
+                lock.withLock {
+                    if loadTask?.isCancelled == true {
+                        isReloading = false
+                    }
                 }
             } catch {
-                await MacLearningDebugLog.log("speculative: load failed \(error)")
-                lock.withLock { loadTask = nil }
+                await MacLearningDebugLog.log("speculative: load failed profile=\(targetProfile.rawValue) error=\(error)")
+                lock.withLock {
+                    loadTask = nil
+                    isReloading = false
+                }
+                postDidChange()
             }
         }
     }
 
-    /// Name of the loaded polish model directory (for observability), or nil while loading.
+    private func postDidChange() {
+        Task { @MainActor in
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+        }
+    }
+
+    /// True while a model load or profile switch is in flight.
+    var isLoadingModel: Bool {
+        lock.withLock { isReloading }
+    }
+
+    /// Name of the loaded polish model directory (resolved through symlink for observability), or nil while loading.
     var loadedModelName: String? {
-        lock.withLock { polisher?.configuration.modelDirectory.lastPathComponent }
+        lock.withLock { polisher?.configuration.modelDirectory.resolvingSymlinksInPath().lastPathComponent }
+    }
+
+    /// Profile currently resident in memory, or nil while loading.
+    var activeProfile: SpeculativePolishProfile? {
+        lock.withLock { loadedProfile }
     }
 
     /// True when the loaded MLX model carries `velora_format.txt = v6` and thus
