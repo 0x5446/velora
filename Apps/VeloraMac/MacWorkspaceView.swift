@@ -52,6 +52,8 @@ struct MacWorkspaceView: View {
     @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
     @State private var isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
+    @State private var isQwenASRReady = MacSpeculativeEngines.shared.isQwenASRReady
+    @State private var isLoadingQwenASR = MacSpeculativeEngines.shared.isLoadingQwenASR
 
     // Home sandbox
     @State private var sandboxText = ""
@@ -76,6 +78,7 @@ struct MacWorkspaceView: View {
     // Settings
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
     @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
+    @AppStorage(MacSpeculativePolishSettings.qwenASREnabledKey) private var qwenASREnabled = true
     @AppStorage(MacSpeculativePolishSettings.modelProfileKey) private var polishModelProfileRaw = SpeculativePolishProfile.quality.rawValue
     @AppStorage(MacHotKeyTriggerStyle.defaultsKey) private var triggerStyleRaw = MacHotKeyTriggerStyle.hybrid.rawValue
     @AppStorage(MacHUDTranscriptSettings.enabledKey) private var hudLiveTranscript = true
@@ -121,6 +124,8 @@ struct MacWorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: MacSpeculativeEngines.didChangeNotification)) { _ in
             loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
             isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
+            isQwenASRReady = MacSpeculativeEngines.shared.isQwenASRReady
+            isLoadingQwenASR = MacSpeculativeEngines.shared.isLoadingQwenASR
         }
         .onChange(of: viewModel.targetLanguage) { _, newTarget in
             if insertSide == .target {
@@ -238,7 +243,10 @@ struct MacWorkspaceView: View {
                 Circle()
                     .fill(Color.veloraSuccess)
                     .frame(width: 6, height: 6)
-                Text(selectedPolishProfile == .quality ? "4B 质量档 · 就绪" : "1.7B 极速档 · 就绪")
+                Text(
+                    (isQwenASRReady ? "Qwen3-ASR + " : "")
+                        + (selectedPolishProfile == .quality ? "4B 就绪" : "1.7B 就绪")
+                )
             } else {
                 Circle()
                     .fill(Color.veloraAccent)
@@ -1151,6 +1159,29 @@ struct MacWorkspaceView: View {
                         Text(SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile)
                             ? "模型已就绪，首次听写自动加载"
                             : "未检测到该档位独立权重，将自动回退到默认模型")
+                    }
+                }
+                .font(VeloraFont.caption(11))
+                .foregroundStyle(Color.veloraInkSecondary)
+
+                Toggle("高精度本地识别（Qwen3-ASR 0.6B MLX）", isOn: $qwenASREnabled)
+                    .onChange(of: qwenASREnabled) { _, _ in
+                        MacSpeculativeEngines.shared.reloadQwenASRSetting()
+                    }
+                HStack(spacing: 6) {
+                    if !qwenASREnabled {
+                        Text("已关闭 · 仅使用 X-ASR 流式识别")
+                    } else if isLoadingQwenASR {
+                        ProgressView().controlSize(.small)
+                        Text("正在预热 Qwen3-ASR 0.6B（原生 Swift MLX）…")
+                    } else if isQwenASRReady {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.veloraSuccess)
+                        Text("两段式混合 ASR 已激活：说话时 X-ASR 实时字幕，松手 Qwen3-ASR 精转")
+                    } else if MacSpeculativeEngines.qwenASRAssetsAvailable {
+                        Text("Qwen3-ASR 0.6B 权重已就绪，将在后台预热")
+                    } else {
+                        Text("未检测到 Models/qwen3-asr-0.6b-8bit，自动使用 X-ASR")
                     }
                 }
                 .font(VeloraFont.caption(11))

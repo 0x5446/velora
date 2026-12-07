@@ -29,6 +29,8 @@ targets:
       # the MLX Metal shaders are compiled into mlx-swift_Cmlx.bundle.
       - package: Velora
         product: VeloraMLX
+      - package: Velora
+        product: VeloraQwenASR
     info:
       path: Apps/VeloraMac/Info.plist
       properties:

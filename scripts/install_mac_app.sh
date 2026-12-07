@@ -16,6 +16,7 @@ xcodebuild -project Velora.xcodeproj \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$DERIVED" \
   -skipPackagePluginValidation \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
   build
 
 codesign --verify -v "$BUILT_APP"

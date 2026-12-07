@@ -10,6 +10,9 @@ import PackageDescription
 let mlxSwiftLMPath = Context.environment["VELORA_MLX_SWIFT_LM_PATH"]
     ?? Context.environment["HOME"].map { "\($0)/workspace/mlx-fork/mlx-swift-lm" }
     ?? "../../mlx-fork/mlx-swift-lm"
+let mlxSwiftPath = Context.environment["VELORA_MLX_SWIFT_PATH"]
+    ?? Context.environment["HOME"].map { "\($0)/workspace/mlx-fork/mlx-swift" }
+    ?? "../../mlx-fork/mlx-swift"
 
 let package = Package(
     name: "Velora",
@@ -34,6 +37,11 @@ let package = Package(
             name: "VeloraMLX",
             targets: ["VeloraMLX"]
         ),
+        // In-process Pass-2 strong ASR (Qwen3-ASR-0.6B-8bit) on MLX. macOS only.
+        .library(
+            name: "VeloraQwenASR",
+            targets: ["VeloraQwenASR"]
+        ),
         .executable(
             name: "VeloraMac",
             targets: ["VeloraMac"]
@@ -51,6 +59,7 @@ let package = Package(
         // 1.13.x emits "交易 ， 就", 2.0.1 emits "交易， 就").
         .package(url: "https://github.com/k2-fsa/sherpa-onnx", exact: "2.0.1"),
         // FoundationModels adapter trait off: only MLXLLM/MLXLMCommon are used.
+        .package(path: mlxSwiftPath),
         .package(path: mlxSwiftLMPath, traits: []),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.1.0"),
     ],
@@ -77,13 +86,24 @@ let package = Package(
                 .product(name: "Tokenizers", package: "swift-transformers", condition: .when(platforms: [.macOS])),
             ]
         ),
+        .target(
+            name: "VeloraQwenASR",
+            dependencies: [
+                "Velora",
+                .product(name: "MLX", package: "mlx-swift", condition: .when(platforms: [.macOS])),
+                .product(name: "MLXNN", package: "mlx-swift", condition: .when(platforms: [.macOS])),
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm", condition: .when(platforms: [.macOS])),
+                .product(name: "Hub", package: "swift-transformers", condition: .when(platforms: [.macOS])),
+                .product(name: "Tokenizers", package: "swift-transformers", condition: .when(platforms: [.macOS])),
+            ]
+        ),
         .executableTarget(
             name: "VeloraMac",
             dependencies: ["Velora"]
         ),
         .executableTarget(
             name: "VeloraDiagnostics",
-            dependencies: ["Velora", "VeloraXASR", "VeloraMLX"]
+            dependencies: ["Velora", "VeloraXASR", "VeloraMLX", "VeloraQwenASR"]
         ),
         .testTarget(
             name: "VeloraTests",
