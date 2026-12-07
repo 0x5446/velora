@@ -5,13 +5,16 @@ import Foundation
 enum MacHotKeyInvocation {
     case capture
     case translate
+    case command
 }
 
 enum MacHotKeyPreset: String, CaseIterable, Identifiable {
     case function
     case functionShift
+    case functionOption
     case optionSpace
     case optionShiftSpace
+    case optionCommandSpace
     case controlSpace
     case controlShiftSpace
     case commandShiftSpace
@@ -24,10 +27,14 @@ enum MacHotKeyPreset: String, CaseIterable, Identifiable {
             return "Fn"
         case .functionShift:
             return "Fn ⇧"
+        case .functionOption:
+            return "Fn ⌥"
         case .optionSpace:
             return "⌥ Space"
         case .optionShiftSpace:
             return "⌥ ⇧ Space"
+        case .optionCommandSpace:
+            return "⌥ ⌘ Space"
         case .controlSpace:
             return "⌃ Space"
         case .controlShiftSpace:
@@ -43,10 +50,14 @@ enum MacHotKeyPreset: String, CaseIterable, Identifiable {
             return "Fn"
         case .functionShift:
             return "Fn+⇧"
+        case .functionOption:
+            return "Fn+⌥"
         case .optionSpace:
             return "⌥ Space"
         case .optionShiftSpace:
             return "⌥⇧ Space"
+        case .optionCommandSpace:
+            return "⌥⌘ Space"
         case .controlSpace:
             return "⌃ Space"
         case .controlShiftSpace:
@@ -58,9 +69,9 @@ enum MacHotKeyPreset: String, CaseIterable, Identifiable {
 
     var detailText: String {
         switch self {
-        case .function, .functionShift:
+        case .function, .functionShift, .functionOption:
             return "低干扰默认键位。若系统把 Fn/Globe 分配给表情或听写，可切到 Space 组合键。"
-        case .optionSpace, .optionShiftSpace:
+        case .optionSpace, .optionShiftSpace, .optionCommandSpace:
             return "兼容性最好，适合外接键盘。"
         case .controlSpace, .controlShiftSpace:
             return "适合不想占用 Option 的键盘布局。"
@@ -75,29 +86,33 @@ enum MacHotKeyPreset: String, CaseIterable, Identifiable {
             return (UInt32(kVK_Space), UInt32(optionKey))
         case .optionShiftSpace:
             return (UInt32(kVK_Space), UInt32(optionKey | shiftKey))
+        case .optionCommandSpace:
+            return (UInt32(kVK_Space), UInt32(optionKey | cmdKey))
         case .controlSpace:
             return (UInt32(kVK_Space), UInt32(controlKey))
         case .controlShiftSpace:
             return (UInt32(kVK_Space), UInt32(controlKey | shiftKey))
         case .commandShiftSpace:
             return (UInt32(kVK_Space), UInt32(cmdKey | shiftKey))
-        case .function, .functionShift:
+        case .function, .functionShift, .functionOption:
             return nil
         }
     }
 
     var usesFunctionModifier: Bool {
-        self == .function || self == .functionShift
+        self == .function || self == .functionShift || self == .functionOption
     }
 }
 
 struct MacHotKeyPreferences: Equatable {
     var capture: MacHotKeyPreset
     var translate: MacHotKeyPreset
+    var command: MacHotKeyPreset
 
     static let defaults = MacHotKeyPreferences(
         capture: .function,
-        translate: .functionShift
+        translate: .functionShift,
+        command: .functionOption
     )
 
     var captureDisplayName: String {
@@ -106,6 +121,10 @@ struct MacHotKeyPreferences: Equatable {
 
     var translateDisplayName: String {
         translate.displayName
+    }
+
+    var commandDisplayName: String {
+        command.displayName
     }
 }
 
@@ -118,7 +137,9 @@ struct MacHotKeyConflict: Equatable {
 enum MacHotKeyConflictDetector {
     @MainActor
     static func functionKeyConflict(for preferences: MacHotKeyPreferences) -> MacHotKeyConflict? {
-        guard preferences.capture.usesFunctionModifier || preferences.translate.usesFunctionModifier else {
+        guard preferences.capture.usesFunctionModifier
+            || preferences.translate.usesFunctionModifier
+            || preferences.command.usesFunctionModifier else {
             return nil
         }
 
@@ -152,6 +173,7 @@ final class MacHotKeyStore: @unchecked Sendable {
     private enum Key {
         static let capture = "velora.mac.hotkey.capture"
         static let translate = "velora.mac.hotkey.translate"
+        static let command = "velora.mac.hotkey.command"
     }
 
     private let defaults: UserDefaults
@@ -168,7 +190,8 @@ final class MacHotKeyStore: @unchecked Sendable {
     func load() -> MacHotKeyPreferences {
         MacHotKeyPreferences(
             capture: preset(forKey: Key.capture, defaultValue: MacHotKeyPreferences.defaults.capture),
-            translate: preset(forKey: Key.translate, defaultValue: .functionShift)
+            translate: preset(forKey: Key.translate, defaultValue: .functionShift),
+            command: preset(forKey: Key.command, defaultValue: .functionOption)
         )
     }
 
@@ -176,6 +199,7 @@ final class MacHotKeyStore: @unchecked Sendable {
         let previous = load()
         defaults.set(preferences.capture.rawValue, forKey: Key.capture)
         defaults.set(preferences.translate.rawValue, forKey: Key.translate)
+        defaults.set(preferences.command.rawValue, forKey: Key.command)
 
         guard previous != preferences else {
             return
@@ -212,6 +236,9 @@ final class MacHotKeySettingsModel: ObservableObject {
     @Published var translatePreset: MacHotKeyPreset {
         didSet { persistFromView() }
     }
+    @Published var commandPreset: MacHotKeyPreset {
+        didSet { persistFromView() }
+    }
 
     private let store: MacHotKeyStore
     private var isApplying = false
@@ -221,17 +248,19 @@ final class MacHotKeySettingsModel: ObservableObject {
         let preferences = store.load()
         capturePreset = preferences.capture
         translatePreset = preferences.translate
+        commandPreset = preferences.command
     }
 
     var preferences: MacHotKeyPreferences {
         MacHotKeyPreferences(
             capture: capturePreset,
-            translate: translatePreset
+            translate: translatePreset,
+            command: commandPreset
         )
     }
 
     var compatibilitySummary: String {
-        if capturePreset.usesFunctionModifier || translatePreset.usesFunctionModifier {
+        if capturePreset.usesFunctionModifier || translatePreset.usesFunctionModifier || commandPreset.usesFunctionModifier {
             return "Fn 会优先监听；若当前系统设置拦截 Fn/Globe，切到 Space 组合键即可继续使用。"
         }
         return "当前快捷键走系统 Hot Key 注册，兼容性最高。"
@@ -240,6 +269,7 @@ final class MacHotKeySettingsModel: ObservableObject {
     func useSpaceFallback() {
         capturePreset = .optionSpace
         translatePreset = .optionShiftSpace
+        commandPreset = .optionCommandSpace
     }
 
     func reload() {
@@ -254,6 +284,7 @@ final class MacHotKeySettingsModel: ObservableObject {
         isApplying = true
         capturePreset = preferences.capture
         translatePreset = preferences.translate
+        commandPreset = preferences.command
         isApplying = false
     }
 

@@ -6,6 +6,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Carbon
+import VeloraXASR
 #endif
 
 struct DiagnosticReport: Codable {
@@ -69,6 +70,14 @@ struct VeloraDiagnostics {
                 report = await focusedInsertReport(options: options)
             case "audio-record":
                 report = try await audioRecordReport(options: options)
+            case "asr-stream":
+                report = try await asrStreamReport(arguments: Array(arguments.dropFirst()), options: options)
+            case "dictate-replay":
+                report = try await dictateReplayReport(arguments: Array(arguments.dropFirst()), options: options)
+            case "v6-translate":
+                report = try await v6TranslateReport(options: options)
+            case "v6-command":
+                report = try await v6CommandReport(options: options)
             #endif
             case "--help", "-h", "help":
                 emit(
@@ -117,6 +126,8 @@ struct VeloraDiagnostics {
           VeloraDiagnostics accessibility [--prompt]
           VeloraDiagnostics insert-focused --text TEXT [--delay 3]
           VeloraDiagnostics audio-record [--seconds 2] [--output /tmp/test.caf]
+          VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--model-dir DIR] [--quiet]
+          VeloraDiagnostics dictate-replay AUDIO... [--speed 1] [--no-draft] [--gap-ms 350] [--model-dir DIR] [--polish-model-dir DIR] [--out rows.json] [--quiet]
         """
     }
 }
@@ -610,3 +621,103 @@ private extension String {
         return String(preview.prefix(maxLength)) + "..."
     }
 }
+
+#if os(macOS)
+/// `asr-stream <audio>`: replays an audio file through XASRRecognizer the way
+/// the app will feed it — 100 ms buffers at the file's native format, resampled
+/// to 16 kHz mono by StreamingAudioResampler — then `--gap-ms` of silence
+/// (speaker stopped, key not yet released), then `finish()` (key release).
+///
+/// `--speed 1` paces buffers in real time (default); `--speed N` runs N× faster;
+/// `--speed 0` pushes as fast as possible (release→final then includes any
+/// decode backlog). Events stream to stderr as they arrive; the JSON report
+/// on stdout carries the final transcript and timings.
+func asrStreamReport(arguments: [String], options: DiagnosticOptions) async throws -> DiagnosticReport {
+    let positional = arguments.first { !$0.hasPrefix("--") }
+    guard let audioPath = positional ?? options.optionalValue("--audio") else {
+        throw PipelineError.unsupportedMode("asr-stream requires an audio path")
+    }
+    let speed = Double(options.value("--speed", default: "1")) ?? 1
+    let gapMS = options.intValue("--gap-ms", default: 350)
+    let chunkMS = options.intValue("--chunk-ms", default: 100)
+    let quiet = options.flag("--quiet")
+
+    let configuration = try xasrConfiguration(options: options)
+
+    let loadStart = Date()
+    let recognizer = try XASRRecognizer(configuration: configuration)
+    let loadMS = elapsedMS(since: loadStart)
+
+    let replayer = try AudioFileReplayer(path: audioPath, chunkMS: chunkMS)
+    let audioMS = replayer.audioMS
+
+    let start = Date()
+    let events = recognizer.start(sampleRate: replayer.outputSampleRate)
+    let log = EventLog(start: start, quiet: quiet)
+    let collector = Task {
+        for await event in events { log.record(event) }
+    }
+    try await replayer.run(into: recognizer, speed: speed, gapMS: gapMS, start: start) { log.audioMS = $0 }
+
+    let release = Date()
+    let final = await recognizer.finish()
+    let releaseToFinalMS = elapsedMS(since: release)
+    await collector.value
+
+    return DiagnosticReport(
+        module: "asr-stream",
+        ok: !final.isEmpty,
+        summary: "asr_stream_ok",
+        details: [
+            "audio": audioPath,
+            "model": configuration.modelDirectory.lastPathComponent,
+            "speed": "\(speed)",
+            "events": log.lines.joined(separator: "\n"),
+        ],
+        metrics: [
+            "release_to_final_ms": releaseToFinalMS,
+            "model_load_ms": loadMS,
+            "audio_ms": audioMS,
+            "wall_ms": elapsedMS(since: start),
+            "endpoints": log.endpoints,
+        ],
+        output: final
+    )
+}
+
+/// Collects recognizer events with wall-clock and audio-position stamps.
+private final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private let start: Date
+    private let quiet: Bool
+    private var _lines: [String] = []
+    private var _endpoints = 0
+    private var _audioMS = 0
+
+    init(start: Date, quiet: Bool) {
+        self.start = start
+        self.quiet = quiet
+    }
+
+    var audioMS: Int {
+        get { lock.withLock { _audioMS } }
+        set { lock.withLock { _audioMS = newValue } }
+    }
+    var lines: [String] { lock.withLock { _lines } }
+    var endpoints: Int { lock.withLock { _endpoints } }
+
+    func record(_ event: StreamingRecognizerEvent) {
+        let line: String
+        let stamp = "t=\(elapsedMS(since: start))ms audio=\(audioMS)ms"
+        switch event {
+        case .confirmed(let text):
+            line = "\(stamp) confirmed \(text)"
+        case .endpoint(let seq, _):
+            line = "\(stamp) endpoint #\(seq)"
+            lock.withLock { _endpoints = seq }
+        }
+        lock.withLock { _lines.append(line) }
+        if !quiet { FileHandle.standardError.write(Data((line + "\n").utf8)) }
+    }
+}
+#endif

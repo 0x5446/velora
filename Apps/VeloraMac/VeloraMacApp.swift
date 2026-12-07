@@ -40,6 +40,10 @@ struct MacSettingsView: View {
     @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var systemProbeStatus = ""
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
+    @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
+    @AppStorage(MacSpeculativePolishSettings.modelProfileKey) private var polishModelProfileRaw = SpeculativePolishProfile.quality.rawValue
+    @State private var loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
+    @State private var isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
     @AppStorage(MacLearningSettings.learningEnabledKey) private var learningEnabled = true
     @AppStorage(MacLearningSettings.audioRetentionKey) private var retainAudioClips = false
     @AppStorage("velora.settings.dictionaryExpanded") private var dictionaryExpanded = false
@@ -82,6 +86,10 @@ struct MacSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: MacHotKeyStore.didChangeNotification)) { _ in
             hotKeys.reload()
         }
+        .onReceive(NotificationCenter.default.publisher(for: MacSpeculativeEngines.didChangeNotification)) { _ in
+            loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
+            isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
+        }
         .onChange(of: viewModel.asrModelMode) { _, newMode in
             Task {
                 await viewModel.prewarmLocalModels(for: newMode)
@@ -105,6 +113,11 @@ struct MacSettingsView: View {
                 }
             }
             Picker("翻译", selection: $hotKeys.translatePreset) {
+                ForEach(MacHotKeyPreset.allCases) { preset in
+                    Text(preset.displayName).tag(preset)
+                }
+            }
+            Picker("指令", selection: $hotKeys.commandPreset) {
                 ForEach(MacHotKeyPreset.allCases) { preset in
                     Text(preset.displayName).tag(preset)
                 }
@@ -158,7 +171,29 @@ struct MacSettingsView: View {
 
     private var performanceSection: some View {
         Section {
-            Toggle("润色模型常驻内存", isOn: $keepModelResident)
+            Picker("端侧润色模型", selection: polishModelProfileBinding) {
+                Text("4B 质量档").tag(SpeculativePolishProfile.quality)
+                Text("1.7B 极速档").tag(SpeculativePolishProfile.fast)
+            }
+            .pickerStyle(.segmented)
+            HStack(spacing: 6) {
+                if isLoadingPolishModel {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在切换并预热模型…")
+                } else if let loadedPolishModelName {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.veloraAccent)
+                    Text("当前已加载：\(loadedPolishModelName)")
+                } else {
+                    Text(SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile)
+                        ? "模型已就绪，首次听写自动加载"
+                        : "未检测到该档位独立权重，将自动回退到默认模型")
+                }
+            }
+            .font(VeloraFont.caption(11))
+            .foregroundStyle(Color.veloraInkSecondary)
+            Toggle("润色模型常驻内存（旧链路 Ollama）", isOn: $keepModelResident)
                 .onChange(of: keepModelResident) { _, enabled in
                     if enabled {
                         // Pin the model right away instead of on the next
@@ -169,9 +204,11 @@ struct MacSettingsView: View {
                     }
                 }
         } header: {
-            Text("性能")
+            Text("性能与模型")
         } footer: {
-            Text("开启后模型常驻内存（约 6GB），闲置多久后的第一次上屏都无需等待模型加载。关闭时，Velora 会在你开始说话的同时预热模型来掩盖加载耗时。")
+            Text(selectedPolishProfile == .quality
+                ? "4B 质量档（3.0 GB）：ASR 纠错与润色准确率最高（超越云端上一代），日常 20–40 秒口述约 350–585 ms 上屏，切换即时热加载无需重启。"
+                : "1.7B 极速档（1.7 GB）：响应最快（端到端 p50 约 489 ms），内存占用更低，切换即时热加载无需重启。")
         }
     }
 
@@ -307,6 +344,17 @@ struct MacSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            Toggle("输入模式：流式识别 + 本地草稿润色", isOn: $speculativePolishEnabled)
+                .onChange(of: speculativePolishEnabled) { _, enabled in
+                    if enabled, MacSpeculativeEngines.assetsAvailable {
+                        MacSpeculativeEngines.shared.prewarm()
+                    }
+                }
+            Text(MacSpeculativeEngines.assetsAvailable
+                ? "关闭后输入模式回到旧链路（SenseVoice + Ollama）。翻译模式始终走旧链路。"
+                : "未找到 X-ASR 或润色模型，输入模式正在使用旧链路。见 README 的安装步骤。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("运行时") {
                 Text(viewModel.runtimeSettingsSummary)
                     .font(VeloraFont.mono(11))
@@ -368,6 +416,23 @@ struct MacSettingsView: View {
     private enum MacInsertSide: Hashable {
         case source
         case target
+    }
+
+    private var selectedPolishProfile: SpeculativePolishProfile {
+        SpeculativePolishProfile(rawValue: polishModelProfileRaw) ?? .quality
+    }
+
+    private var polishModelProfileBinding: Binding<SpeculativePolishProfile> {
+        Binding(
+            get: { selectedPolishProfile },
+            set: { newProfile in
+                guard newProfile != selectedPolishProfile else { return }
+                polishModelProfileRaw = newProfile.rawValue
+                if speculativePolishEnabled {
+                    MacSpeculativeEngines.shared.reloadForCurrentProfile()
+                }
+            }
+        )
     }
 
     private var insertSide: MacInsertSide {
@@ -722,12 +787,35 @@ final class MacAudioCaptureService: @unchecked Sendable {
     private var fileURL: URL?
     private var startedAt: Date?
     private var levelHandler: ((Float) -> Void)?
+    private var speechFrameHandler: (([Float]) -> Void)?
+    /// Created per recording when a speech-frame handler is set. Used only by
+    /// the tap thread, then by stop() once the tap has drained.
+    private var resampler: StreamingAudioResampler?
+    private var lastSpeechFrameError: Error?
     private var isTearingDown = false
 
     func setLevelHandler(_ handler: ((Float) -> Void)?) {
         lock.lock()
         levelHandler = handler
         lock.unlock()
+    }
+
+    /// Streams the recording as 16 kHz mono Float32 frames (the streaming
+    /// recognizer's input) while the .caf is written as before. Set before
+    /// `start()`; the handler runs on the audio thread, and once more on the
+    /// caller of `stop()` with the resampler's tail.
+    func setSpeechFrameHandler(_ handler: (([Float]) -> Void)?) {
+        lock.lock()
+        speechFrameHandler = handler
+        lock.unlock()
+    }
+
+    /// Resampling failure of the last recording, if any; frames stop flowing
+    /// after it while the .caf keeps recording, so callers can fall back to it.
+    var speechFrameError: Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastSpeechFrameError
     }
 
     func start() async throws -> URL {
@@ -763,7 +851,15 @@ final class MacAudioCaptureService: @unchecked Sendable {
 
         lock.lock()
         isTearingDown = false
+        let resampler = self.resampler
+        let frameHandler = speechFrameHandler
+        self.resampler = nil
         lock.unlock()
+
+        // The tap has drained, so the resampler is ours alone now.
+        if let resampler {
+            deliverSpeechFrames(frameHandler) { try resampler.flush() }
+        }
 
         return MacRecordedAudioClip(
             url: fileURL,
@@ -798,6 +894,7 @@ final class MacAudioCaptureService: @unchecked Sendable {
             .appendingPathComponent("velora-\(UUID().uuidString)")
             .appendingPathExtension("caf")
         let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let resampler = speechFrameHandler == nil ? nil : try StreamingAudioResampler(inputFormat: format)
 
         input.installTap(onBus: 0, bufferSize: 2_048, format: format) { [weak self] buffer, _ in
             self?.write(buffer)
@@ -809,6 +906,8 @@ final class MacAudioCaptureService: @unchecked Sendable {
         self.file = file
         self.fileURL = url
         self.startedAt = Date()
+        self.resampler = resampler
+        self.lastSpeechFrameError = nil
 
         return url
     }
@@ -817,12 +916,32 @@ final class MacAudioCaptureService: @unchecked Sendable {
         let level = Self.normalizedLevel(from: buffer)
         let handler: ((Float) -> Void)?
 
+        let resampler: StreamingAudioResampler?
+        let frameHandler: (([Float]) -> Void)?
+
         lock.lock()
         try? file?.write(from: buffer)
         handler = levelHandler
+        resampler = file == nil ? nil : self.resampler
+        frameHandler = speechFrameHandler
         lock.unlock()
 
         handler?(level)
+        if let resampler {
+            deliverSpeechFrames(frameHandler) { try resampler.convert(buffer) }
+        }
+    }
+
+    private func deliverSpeechFrames(_ handler: (([Float]) -> Void)?, _ convert: () throws -> [Float]) {
+        do {
+            let frames = try convert()
+            if !frames.isEmpty { handler?(frames) }
+        } catch {
+            lock.lock()
+            lastSpeechFrameError = error
+            resampler = nil
+            lock.unlock()
+        }
     }
 
     private static func normalizedLevel(from buffer: AVAudioPCMBuffer) -> Float {

@@ -84,6 +84,48 @@ VELORA_TEST_AUDIO=/path/to/test.wav scripts/module_debug.sh asr
 VELORA_ASR_MODES="fast fallback" scripts/module_debug.sh asr
 ```
 
+### asr-stream
+
+In-process streaming ASR (X-ASR via sherpa-onnx, `XASRRecognizer`). Setup once with `scripts/setup_xasr.sh`.
+
+```bash
+swift build --package-path Velora -c release --product VeloraDiagnostics
+Velora/.build/release/VeloraDiagnostics asr-stream /path/to/audio.wav [--speed 1] [--gap-ms 350]
+```
+
+Checks:
+
+- the model loads and the file streams in 100 ms buffers (resampled to 16 kHz like the mic path)
+- `confirmed` / `endpoint` events print to stderr with wall-clock and audio-position stamps
+- the JSON report carries the final transcript and `release_to_final_ms` (key release → final text)
+
+`--speed 1` is real time; `--speed 0` pushes as fast as possible (release→final then includes decode backlog). Batch accuracy/latency against SenseVoice: `pocs/tuning/xasr_eval.py`.
+
+### dictate-replay
+
+The whole input-mode speculative path offline: X-ASR streaming → `RollingComposer` (regeneration at every endpoint, supersede-only cancel) → `MLXDraftPolisher` (resident KV cache, previous output as draft) → release: `finish()` + `commit()`. Needs the X-ASR model, `Models/qwen3-1_7b-v53-mlx-4bit` (or `VELORA_POLISH_MODEL_DIR` / `--polish-model-dir`) and the local MLX forks (README → Speculative input path).
+
+MLX needs its Metal shaders, which only `xcodebuild` compiles, so build the package scheme with xcodebuild (one DerivedData path; the app build can share it):
+
+```bash
+cd Velora
+xcodebuild -scheme VeloraDiagnostics -destination 'platform=macOS' \
+  -derivedDataPath ../.build-xcode -skipPackagePluginValidation build
+../.build-xcode/Build/Products/Debug/VeloraDiagnostics dictate-replay a.wav b.wav ... \
+  [--speed 1] [--no-draft] [--gap-ms 350] [--out rows.json]
+```
+
+Checks:
+
+- models load and the polisher prewarms once (`model_load_and_prewarm_ms`, about 4 s), then every file streams at `--speed` (1 = real time)
+- stderr prints one line per file: `T_asr` (release → final transcript), `T4` (release → polished text ready), endpoints, regenerations started/cancelled, how the final text was obtained (`reused` / `awaited` / `regenerated`), output tokens, accepted draft tokens, target-model calls
+- the JSON report has `t_asr_p50/p90_ms`, `t4_p50/p90_ms`; `details.rows` (and `--out`) hold per-file transcript, polished text, guard warnings and the full composer trace
+- `--no-draft` keeps the cache and scheduling but never passes a draft: the difference is what draft verification buys
+
+The rows are what the app pastes before its rule-layer post-processing (hard-replace hotwords, guards); `guardWarnings` shows whether the app's guards would have rejected the polish and shipped the rule floor.
+
+In the app, developer mode logs one line per speculative dictation to `~/Library/Application Support/Velora/debug-observer.log` (`speculative: t_asr=… commit=… final=… failure=…`); `failure` other than `none` means that dictation fell back (rule floor on deadline/error, legacy ASR on an empty transcript).
+
 ### ollama
 
 ```bash

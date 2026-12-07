@@ -91,6 +91,16 @@ cd ../..
 
 应用会在仓库根目录下寻找 `Models/sensevoice/`（也支持 `~/workspace/velora/` 或 `~/Library/Application Support/Velora/`）。
 
+#### 输入模式的新链路（X-ASR + MLX，默认）
+
+输入模式按论文方案在 App 进程内运行（[`docs/SPECULATIVE_POLISH_UPGRADE.md`](docs/SPECULATIVE_POLISH_UPGRADE.md)）：说话时流式识别，每个识别端点把全文重新润色一遍、上一版输出作草稿校验，松键后跑最后一轮。不需要 Python，也不需要 Ollama。需要三样东西，缺任何一样，输入模式自动走上面的旧链路（SenseVoice + Ollama）。
+
+1. **X-ASR 模型**：运行 `scripts/setup_xasr.sh`，它解析钉死版本的 sherpa-onnx Swift 包，并把校验过 SHA-256 的模型下载到 `Models/`（可用 `VELORA_XASR_DIR` 指定）。
+2. **润色模型**：论文微调的 Qwen3-1.7B v5.3（MLX 4-bit），放在 `Models/qwen3-1_7b-v53-mlx-4bit/`（可用 `VELORA_POLISH_MODEL_DIR` 指定）。查找规则与其他模型相同：仓库根目录、`VELORA_SENSEVOICE_ROOT`、`~/workspace/velora/`。暂未公开分发。
+3. **本地 MLX 分支**（发布前）：`~/workspace/mlx-fork/mlx-swift-lm`（分支 `predicted-outputs`，新增 `PredictedOutputTokenIterator`），同级目录 `~/workspace/mlx-fork/mlx-swift`（分支 `mlx-core-main`，MLX 核心含 PR #4787）。`Velora/Package.swift` 指向它们，可用 `VELORA_MLX_SWIFT_LM_PATH` 改位置。凡是要跑 MLX 的产物都必须用 `xcodebuild` 构建（SwiftPM 命令行编不了 Metal 着色器）；不碰 MLX 的单元测试照常 `swift test`。
+
+提示词（论文定稿 v3.3）随包分发（`Velora/Sources/Velora/Resources/polish_v3.3.txt`）。开发者模式的设置里有开关，可让输入模式回到旧链路；翻译模式始终走旧链路。
+
 ### 2. 生成工程并构建
 
 ```bash
@@ -136,6 +146,7 @@ Apps/VeloraMac/        macOS 菜单栏应用（HUD、确认卡片、设置、Fn 
 Apps/VeloraiOS/        iOS 原型
 Apps/VeloraKeyboard/   iOS 自定义键盘扩展（桥接上屏）
 Velora/                Swift 包：管线、引擎、设计系统、存储
+                       （VeloraXASR：流式识别；VeloraMLX：草稿校验润色，仅 macOS）
 docs/                  产品/技术设计、模型策略、调优报告
 scripts/               SenseVoice sidecar、图标生成器、评测脚本
 pocs/                  早期概念验证
@@ -159,6 +170,8 @@ UI 遵循一套小而完整的暖色"科技复古"设计系统（米色纸面、
 - [ ] 可插拔 ASR/LLM 引擎矩阵（MLX、llama.cpp server）
 - [ ] 按 App 的统计风格学习与显式用户覆盖
 - [ ] 离线 LoRA 评测与 opt-in 上线（不做在线自动训练）
+- [ ] 翻译模式两步出：先把整理好的原文放进确认卡片的原文区，译文区显示「正在生成翻译…」，译文生成后替换；整理与翻译分两次调用（整理沿用输入模式与投机解码），改原文后 ⌘R 只重跑翻译
+- [ ] 指令模式：开放问答与"解释"类请求默认由本地模型处理；设置里允许用户只为这两类请求配置自己的云端模型（本版不做）
 
 ## 参与贡献
 

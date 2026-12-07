@@ -1,0 +1,346 @@
+import Foundation
+
+/// Fixed inputs of the speculative polish path: the paper's v3.3 prompt, the
+/// user-message format the v5.3 model was fine-tuned on, and the model location.
+public enum SpeculativePolishAssets {
+    /// Paper's final polish prompt, byte-identical to
+    /// speculative-dictation/pipeline/prompts/polish_v3.3.txt (md5 checked in tests).
+    public static let promptResourceName = "polish_v3.3"
+    public static let promptMD5 = "70669430004ba3d100746c804d6388cc"
+
+    /// Directory name of the MLX 4-bit conversion of the paper's v5.3 Qwen3-1.7B.
+    public static let modelName = "qwen3-1_7b-v53-mlx-4bit"
+
+    /// Candidate directory names under `Models/`, checked in priority order when
+    /// `VELORA_POLISH_MODEL_DIR` is not set. Installing a v6 model under
+    /// `Models/polish-mlx` (e.g. symlink) or `Models/qwen3-1_7b-v6-mlx-4bit`
+    /// upgrades the app without moving the v5.3 fallback.
+    public static let modelDirectoryNames = [
+        "polish-mlx",
+        "polish-mlx-4b",
+        "polish-mlx-1.7b",
+        "qwen3-1_7b-v6-mlx-4bit",
+        modelName,
+    ]
+
+    public enum AssetError: Error, Equatable {
+        case promptMissing
+    }
+
+    /// The full prompt file, unmodified (the harness sends it as the system message as-is).
+    public static func systemPrompt() throws -> String {
+        guard let url = Bundle.module.url(forResource: promptResourceName, withExtension: "txt") else {
+            throw AssetError.promptMissing
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// User message exactly as in training: the confirmed transcript in a TRANSCRIPT block.
+    public static func userMessage(transcript: String) -> String {
+        "<TRANSCRIPT>\n\(transcript)\n</TRANSCRIPT>"
+    }
+
+    /// Prompt format the installed model was fine-tuned on. v5.3: v3.3 system prompt + TRANSCRIPT block.
+    /// v6 (speculative-dictation results/paper/v6-train-build.md, "SFT 输入格式"): one-line system prompt per mode +
+    /// `<mode>…</mode><lang>…</lang>` tags. A v6 model directory carries `velora_format.txt` containing `v6`.
+    public enum PromptFormat: String, Sendable { case v53, v6 }
+
+    public static func promptFormat(modelDirectory: URL) -> PromptFormat {
+        let marker = modelDirectory.appendingPathComponent("velora_format.txt")
+        let value = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value == "v6" ? .v6 : .v53
+    }
+
+    /// v6 dictate-mode system prompt (byte-identical to MODE_LINE["dictate"] in experiments/v6/sft_data.py).
+    public static let v6DictateSystemPrompt = "Rewrite the dictated speech transcript as clean written text: remove fillers, "
+        + "repetitions and false starts, apply the speaker's self-corrections, fix obvious recognition errors, keep the meaning, add nothing."
+
+    /// v6 command-mode system prompt (byte-identical to MODE_LINE["command"] in experiments/v6/sft_data.py).
+    public static let v6CommandSystemPrompt = "Apply the spoken instruction to the selected text (or write new text if nothing is selected). "
+        + "First line: the delivery tag; then the result."
+
+    /// v6 translate-mode system prompt (byte-identical to MODE_LINE["translate"] in experiments/v6/sft_data.py).
+    public static let v6TranslateSystemPrompt = "Translate the text into the target language faithfully and naturally, keeping tone and every detail."
+
+    /// `zh` when Han characters make up at least 30% of the units (each Han character, each Latin word), else `en`.
+    /// Counting Latin words rather than letters keeps Chinese with English terms ("打开 Xcode 的 build settings") as `zh`.
+    public static func languageTag(transcript: String) -> String {
+        var han = 0, words = 0, inWord = false
+        for scalar in transcript.unicodeScalars {
+            if (0x4E00...0x9FFF).contains(scalar.value) {
+                han += 1; inWord = false
+            } else if CharacterSet.letters.contains(scalar) {
+                if !inWord { words += 1; inWord = true }
+            } else {
+                inWord = false
+            }
+        }
+        let units = han + words
+        return units > 0 && Double(han) / Double(units) >= 0.3 ? "zh" : "en"
+    }
+
+    public static func userMessage(transcript: String, format: PromptFormat) -> String {
+        switch format {
+        case .v53: return userMessage(transcript: transcript)
+        case .v6: return "<mode>dictate</mode><lang>\(languageTag(transcript: transcript))</lang>\n<transcript>\(transcript)</transcript>"
+        }
+    }
+
+    /// v6 translate-mode user message (byte-identical to `user_msg` in experiments/v6/sft_data.py).
+    /// Takes the polished source text from step 1 (two-step translate).
+    public static func translateUserMessage(
+        text: String,
+        sourceLanguage: String,
+        targetLanguage: String
+    ) -> String {
+        let normalizedSource = TranslationLanguageResolver.normalizedLanguage(sourceLanguage)
+        let source = ["auto", "und", "unknown", ""].contains(normalizedSource)
+            ? languageTag(transcript: text)
+            : normalizedSource
+        let target = TranslationLanguageResolver.normalizedLanguage(targetLanguage)
+        return "<mode>translate</mode><lang>\(source)</lang><target>\(target)</target>\n<text>\(text)</text>"
+    }
+
+    /// v6 command-mode user message (byte-identical to `user_msg` in experiments/v6/sft_data.py).
+    /// Empty `selection` means drafting / open Q&A; non-empty means acting on the selected span.
+    public static func commandUserMessage(
+        selection: String,
+        instruction: String,
+        language: String? = nil
+    ) -> String {
+        let lang: String
+        if let language {
+            let normalized = TranslationLanguageResolver.normalizedLanguage(language)
+            lang = ["auto", "und", "unknown", ""].contains(normalized)
+                ? languageTag(transcript: instruction)
+                : normalized
+        } else {
+            lang = languageTag(transcript: instruction)
+        }
+        return "<mode>command</mode><lang>\(lang)</lang>\n<selection>\(selection)</selection>\n<instruction>\(instruction)</instruction>"
+    }
+
+    /// Locates the model like the other local engines: `VELORA_POLISH_MODEL_DIR`,
+    /// else `Models/<name>` (profile-preferred or default priority order) under
+    /// `VELORA_SENSEVOICE_ROOT`, the current directory, or ~/workspace/velora.
+    /// Nil when no complete model exists.
+    public static func resolvedModelDirectory(
+        profile: SpeculativePolishProfile? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        let home = NSHomeDirectory()
+        var candidates = [environment["VELORA_POLISH_MODEL_DIR"]].compactMap { $0 }
+        let names = profile?.preferredDirectoryNames ?? modelDirectoryNames
+        let roots = searchRoots(environment: environment, home: home)
+        for root in roots {
+            for name in names {
+                candidates.append("\(root)/Models/\(name)")
+            }
+        }
+
+        for path in candidates {
+            if isCompleteModelDirectory(path) {
+                return URL(fileURLWithPath: path)
+            }
+        }
+        return nil
+    }
+
+    /// True when the profile's dedicated model directory (`Models/polish-mlx-4b` or
+    /// `Models/polish-mlx-1.7b`) exists and contains complete weights & tokenizer files
+    /// in the active models root (`VELORA_SENSEVOICE_ROOT` when set, else default roots).
+    public static func isProfileInstalled(
+        _ profile: SpeculativePolishProfile,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        let roots: [String]
+        if let explicitRoot = environment["VELORA_SENSEVOICE_ROOT"], !explicitRoot.isEmpty {
+            roots = [explicitRoot]
+        } else {
+            roots = searchRoots(environment: environment, home: NSHomeDirectory())
+        }
+        for root in roots {
+            if isCompleteModelDirectory("\(root)/Models/\(profile.dedicatedDirectoryName)") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func searchRoots(environment: [String: String], home: String) -> [String] {
+        [
+            environment["VELORA_SENSEVOICE_ROOT"],
+            FileManager.default.currentDirectoryPath,
+            "\(home)/workspace/velora",
+        ].compactMap { $0 }
+    }
+
+    private static func isCompleteModelDirectory(_ path: String) -> Bool {
+        let fm = FileManager.default
+        let required = ["config.json", "tokenizer.json", "tokenizer_config.json"]
+        guard required.allSatisfy({ fm.fileExists(atPath: "\(path)/\($0)") }) else { return false }
+        return (try? fm.contentsOfDirectory(atPath: path))?
+            .contains { $0.hasSuffix(".safetensors") } ?? false
+    }
+}
+
+/// User-selectable on-device polish model tier:
+/// - `quality`: 4B model (`Models/polish-mlx-4b`), highest accuracy (beats cloud C/S).
+/// - `fast`: 1.7B model (`Models/polish-mlx-1.7b`), lowest latency (~490 ms T4).
+public enum SpeculativePolishProfile: String, CaseIterable, Identifiable, Sendable, Codable {
+    case quality
+    case fast
+
+    public var id: String { rawValue }
+
+    public static let defaultsKey = "velora.speculativePolish.modelProfile"
+
+    public var dedicatedDirectoryName: String {
+        switch self {
+        case .quality: return "polish-mlx-4b"
+        case .fast: return "polish-mlx-1.7b"
+        }
+    }
+
+    public var preferredDirectoryNames: [String] {
+        switch self {
+        case .quality:
+            return ["polish-mlx-4b", "polish-mlx", "qwen3-1_7b-v6-mlx-4bit", SpeculativePolishAssets.modelName]
+        case .fast:
+            return ["polish-mlx-1.7b", "polish-mlx", "qwen3-1_7b-v6-mlx-4bit", SpeculativePolishAssets.modelName]
+        }
+    }
+}
+
+/// Output cleanup for the polish model: drop a `<think>…</think>` block (the
+/// chat template disables thinking, but an empty block may still be echoed)
+/// and surrounding whitespace. Nothing else is touched.
+public enum PolishOutputCleanup {
+    public static func clean(_ text: String) -> String {
+        var cleaned = text
+        while let open = cleaned.range(of: "<think>"),
+              let close = cleaned.range(of: "</think>", range: open.upperBound..<cleaned.endIndex) {
+            cleaned.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Per-call measurements of one polish regeneration.
+public struct PolishStats: Sendable, Codable, Equatable {
+    public var promptTokens: Int
+    /// Prompt tokens served from the KV cache (longest common prefix with the previous prompt).
+    public var reusedPrefixTokens: Int
+    /// Call start to first output token: prompt templating, prefill of the
+    /// uncached tail and the first decoding round (MLX evaluates lazily, so
+    /// prefill cannot be timed apart from that round).
+    public var firstTokenMS: Double
+    public var wallMS: Double
+    public var outputTokens: Int
+    public var draftTokens: Int
+    public var acceptedDraftTokens: Int
+    public var targetCalls: Int
+
+    public init(
+        promptTokens: Int = 0,
+        reusedPrefixTokens: Int = 0,
+        firstTokenMS: Double = 0,
+        wallMS: Double = 0,
+        outputTokens: Int = 0,
+        draftTokens: Int = 0,
+        acceptedDraftTokens: Int = 0,
+        targetCalls: Int = 0
+    ) {
+        self.promptTokens = promptTokens
+        self.reusedPrefixTokens = reusedPrefixTokens
+        self.firstTokenMS = firstTokenMS
+        self.wallMS = wallMS
+        self.outputTokens = outputTokens
+        self.draftTokens = draftTokens
+        self.acceptedDraftTokens = acceptedDraftTokens
+        self.targetCalls = targetCalls
+    }
+}
+
+public struct PolishResult: Sendable, Equatable {
+    public var text: String
+    /// Output token IDs (no EOS); the next regeneration's draft.
+    public var tokens: [Int]
+    public var stats: PolishStats
+
+    public init(text: String, tokens: [Int], stats: PolishStats) {
+        self.text = text
+        self.tokens = tokens
+        self.stats = stats
+    }
+}
+
+/// Regenerates the polished text for a full transcript, optionally verifying
+/// a draft (the previous output's tokens). Implementations serialize calls and
+/// stop with `CancellationError` when the calling task is cancelled.
+public protocol DraftPolisher: Sendable {
+    func polish(transcript: String, draft: [Int]?) async throws -> PolishResult
+}
+
+/// How a v6 command-mode response should be delivered to the user:
+/// - `replace`: replace the currently selected text in the target app
+/// - `insert`: insert drafted/generated text at the cursor
+/// - `notify`: present an answer/explanation in a non-destructive card
+public enum CommandDelivery: String, Sendable, Codable, Equatable {
+    case replace
+    case insert
+    case notify
+}
+
+public struct CommandResult: Sendable, Equatable {
+    public var delivery: CommandDelivery
+    public var text: String
+    public var rawOutput: String
+    public var stats: PolishStats
+
+    public init(delivery: CommandDelivery, text: String, rawOutput: String, stats: PolishStats = PolishStats()) {
+        self.delivery = delivery
+        self.text = text
+        self.rawOutput = rawOutput
+        self.stats = stats
+    }
+}
+
+/// Parses v6 command-mode output: first line `<delivery>replace|insert|notify</delivery>`,
+/// followed by a newline and the body text. Falls back gracefully if the tag is absent.
+public enum CommandOutputParser {
+    public static func parse(_ raw: String, selectionIsEmpty: Bool) -> (delivery: CommandDelivery, text: String) {
+        let cleaned = PolishOutputCleanup.clean(raw)
+        guard !cleaned.isEmpty else {
+            return (selectionIsEmpty ? .insert : .replace, "")
+        }
+
+        let lines = cleaned.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let firstLine = String(lines[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if firstLine.hasPrefix("<delivery>"), firstLine.hasSuffix("</delivery>") {
+            let start = firstLine.index(firstLine.startIndex, offsetBy: "<delivery>".count)
+            let end = firstLine.index(firstLine.endIndex, offsetBy: -"</delivery>".count)
+            let tag = String(firstLine[start..<end])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if let delivery = CommandDelivery(rawValue: tag) {
+                let body = lines.count > 1
+                    ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
+                return (delivery, body)
+            }
+        }
+
+        return (selectionIsEmpty ? .insert : .replace, cleaned)
+    }
+}
+
+/// Step-2 translator for two-step translate mode on a v6 local model.
+public protocol LocalV6Translator: Sendable {
+    func translate(text: String, sourceLanguage: String, targetLanguage: String) async throws -> PolishResult
+}
+
+/// Command-mode runner on a v6 local model.
+public protocol LocalV6CommandRunner: Sendable {
+    func runCommand(selection: String, instruction: String, language: String?) async throws -> CommandResult
+}

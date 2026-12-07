@@ -361,6 +361,20 @@ import Testing
     #expect(!violations.contains("excessive_rewrite"))
 }
 
+@Test func polishPreservationGuardIgnoresPlainHyphenatedWordsAndFillers() {
+    let source = "I hope it does too Uh-huh. Well, twenty-five dollars for a real-time follow-up."
+    let output = "I hope it does too. Twenty-five dollars for a real-time follow up."
+    #expect(OllamaTextIntelligenceEngine.preservationViolations(source: source, output: output).isEmpty)
+
+    let technicalSource = "Run --dry-run on gpt-4 with en-US and foo-bar.yaml"
+    #expect(OllamaTextIntelligenceEngine.protectedLiterals(in: technicalSource, includeNumbers: true).contains("--dry-run"))
+    #expect(OllamaTextIntelligenceEngine.protectedLiterals(in: technicalSource, includeNumbers: true).contains("gpt-4"))
+    #expect(OllamaTextIntelligenceEngine.protectedLiterals(in: technicalSource, includeNumbers: true).contains("en-US"))
+    #expect(OllamaTextIntelligenceEngine.protectedLiterals(in: technicalSource, includeNumbers: true).contains("foo-bar.yaml"))
+    #expect(!OllamaTextIntelligenceEngine.protectedLiterals(in: source, includeNumbers: true).contains("Uh-huh"))
+    #expect(!OllamaTextIntelligenceEngine.protectedLiterals(in: source, includeNumbers: true).contains("real-time"))
+}
+
 @Test func correctionHistoryHitCountDeduplicatesAndRequiresMatchingSound() {
     let examples = [
         VeloraCorrectionExample(beforeSpan: "会画", afterSpan: "会话", beforeText: "开会画", afterText: "开会话", pinyinKey: VeloraPinyin.latinized("会画")),
