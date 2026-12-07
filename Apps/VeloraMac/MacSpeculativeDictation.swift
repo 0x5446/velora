@@ -244,6 +244,15 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         lock.withLock { qwenASR != nil && MacSpeculativePolishSettings.isQwenASREnabled }
     }
 
+    /// Short display name of the loaded Qwen3-ASR model (e.g. "Qwen3-ASR 1.7B").
+    var qwenASRDisplayName: String {
+        lock.withLock {
+            qwenASR?.configuration.shortDisplayName
+                ?? Qwen3ASRTranscriber.Configuration.resolvedDefault()?.shortDisplayName
+                ?? "Qwen3-ASR"
+        }
+    }
+
     /// Name of the loaded polish model directory (resolved through symlink for observability), or nil while loading.
     var loadedModelName: String? {
         lock.withLock { polisher?.configuration.modelDirectory.resolvingSymlinksInPath().lastPathComponent }

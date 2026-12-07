@@ -251,6 +251,65 @@ public enum VeloraTextSimilarity {
         return 1 - Double(distance) / Double(max(left.count, right.count))
     }
 
+    /// Fraction of `output`'s canonical characters that appear in order (LCS)
+    /// inside `source`. Equals ~1.0 for pure condensation, filler deletion, or
+    /// repetition dedup ("A? A?" -> "A?"), and stays low (~0.2-0.4) for
+    /// hallucinated answers or ungrounded rewrites.
+    public static func outputGroundingRatio(output: String, in source: String) -> Double {
+        let out = canonical(output)
+        let src = canonical(source)
+        guard !out.isEmpty else { return 0 }
+        guard !src.isEmpty else { return 0 }
+        // Fast path: exact substring match (covers pure repetition dedup in O(n)).
+        let outStr = String(out)
+        let srcStr = String(src)
+        if srcStr.contains(outStr) {
+            return 1.0
+        }
+        // Guard against quadratic blowup on huge inputs: fall back to bigram multiset recall.
+        if out.count * src.count > 250_000 {
+            return bigramRecall(output: out, in: src)
+        }
+        let lcs = longestCommonSubsequenceLength(out, src)
+        return Double(lcs) / Double(out.count)
+    }
+
+    private static func longestCommonSubsequenceLength(_ a: [Character], _ b: [Character]) -> Int {
+        var prev = [Int](repeating: 0, count: b.count + 1)
+        var curr = [Int](repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            curr[0] = 0
+            let chA = a[i - 1]
+            for j in 1...b.count {
+                if chA == b[j - 1] {
+                    curr[j] = prev[j - 1] + 1
+                } else {
+                    curr[j] = Swift.max(prev[j], curr[j - 1])
+                }
+            }
+            swap(&prev, &curr)
+        }
+        return prev[b.count]
+    }
+
+    private static func bigramRecall(output: [Character], in source: [Character]) -> Double {
+        guard output.count >= 2, source.count >= 2 else { return 0 }
+        var srcCounts: [String: Int] = [:]
+        for i in 0..<(source.count - 1) {
+            let key = "\(source[i])\(source[i + 1])"
+            srcCounts[key, default: 0] += 1
+        }
+        var matched = 0
+        for i in 0..<(output.count - 1) {
+            let key = "\(output[i])\(output[i + 1])"
+            if let rem = srcCounts[key], rem > 0 {
+                matched += 1
+                srcCounts[key] = rem - 1
+            }
+        }
+        return Double(matched) / Double(output.count - 1)
+    }
+
     static func canonical(_ text: String) -> [Character] {
         text.lowercased().filter { character in
             !character.isWhitespace && !character.isPunctuation && !character.isSymbol

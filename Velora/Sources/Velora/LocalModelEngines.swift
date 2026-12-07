@@ -1179,7 +1179,15 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
         if canonicalLength >= 12,
            !containsSelfRepairSignal(source),
            VeloraTextSimilarity.normalizedSimilarity(source, output) < 0.5 {
-            violations.append("excessive_rewrite")
+            // Condensation, repetition dedup ("A? A?" -> "A?"), and heavy
+            // filler deletion legitimately shrink length below 50% similarity
+            // while keeping almost every output character grounded in source.
+            // Only flag excessive_rewrite when output is genuinely ungrounded
+            // (hallucination or runaway rewrite) rather than clean condensation.
+            let grounding = VeloraTextSimilarity.outputGroundingRatio(output: output, in: source)
+            if grounding < 0.65 {
+                violations.append("excessive_rewrite")
+            }
         }
         return violations
     }
@@ -1262,8 +1270,10 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
     static func containsSelfRepairSignal(_ text: String) -> Bool {
         let lowered = text.lowercased()
         return [
-            "不对", "说错了", "说错", "我是说", "算了还是", "啊不", "应该是",
-            "i mean", "sorry,", "no, make that", "rather,",
+            "不对", "说错了", "说错", "我是说", "我的意思是", "算了", "啊不", "应该是",
+            "不是", "而是", "不，是", "其实", "重说", "换个说法", "改为", "改成",
+            "i mean", "sorry,", "no, make that", "rather,", "actually", "wait,",
+            "no,", "oh,", "never mind", "scratch that", "correction",
         ].contains(where: lowered.contains)
     }
 

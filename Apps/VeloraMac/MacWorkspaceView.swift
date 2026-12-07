@@ -54,6 +54,7 @@ struct MacWorkspaceView: View {
     @State private var isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
     @State private var isQwenASRReady = MacSpeculativeEngines.shared.isQwenASRReady
     @State private var isLoadingQwenASR = MacSpeculativeEngines.shared.isLoadingQwenASR
+    @State private var qwenASRDisplayName = MacSpeculativeEngines.shared.qwenASRDisplayName
 
     // Home sandbox
     @State private var sandboxText = ""
@@ -126,6 +127,7 @@ struct MacWorkspaceView: View {
             isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
             isQwenASRReady = MacSpeculativeEngines.shared.isQwenASRReady
             isLoadingQwenASR = MacSpeculativeEngines.shared.isLoadingQwenASR
+            qwenASRDisplayName = MacSpeculativeEngines.shared.qwenASRDisplayName
         }
         .onChange(of: viewModel.targetLanguage) { _, newTarget in
             if insertSide == .target {
@@ -244,7 +246,7 @@ struct MacWorkspaceView: View {
                     .fill(Color.veloraSuccess)
                     .frame(width: 6, height: 6)
                 Text(
-                    (isQwenASRReady ? "Qwen3-ASR + " : "")
+                    (isQwenASRReady ? "\(qwenASRDisplayName) + " : "")
                         + (selectedPolishProfile == .quality ? "4B 就绪" : "1.7B 就绪")
                 )
             } else {
@@ -1164,7 +1166,7 @@ struct MacWorkspaceView: View {
                 .font(VeloraFont.caption(11))
                 .foregroundStyle(Color.veloraInkSecondary)
 
-                Toggle("高精度本地识别（Qwen3-ASR 0.6B MLX）", isOn: $qwenASREnabled)
+                Toggle("高精度本地识别（\(qwenASRDisplayName) MLX）", isOn: $qwenASREnabled)
                     .onChange(of: qwenASREnabled) { _, _ in
                         MacSpeculativeEngines.shared.reloadQwenASRSetting()
                     }
@@ -1173,15 +1175,15 @@ struct MacWorkspaceView: View {
                         Text("已关闭 · 仅使用 X-ASR 流式识别")
                     } else if isLoadingQwenASR {
                         ProgressView().controlSize(.small)
-                        Text("正在预热 Qwen3-ASR 0.6B（原生 Swift MLX）…")
+                        Text("正在预热 \(qwenASRDisplayName)（原生 Swift MLX）…")
                     } else if isQwenASRReady {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Color.veloraSuccess)
-                        Text("两段式混合 ASR 已激活：说话时 X-ASR 实时字幕，松手 Qwen3-ASR 精转")
+                        Text("两段式混合 ASR 已激活（\(qwenASRDisplayName)）：说话时 X-ASR 实时字幕，松手精转")
                     } else if MacSpeculativeEngines.qwenASRAssetsAvailable {
-                        Text("Qwen3-ASR 0.6B 权重已就绪，将在后台预热")
+                        Text("\(qwenASRDisplayName) 权重已就绪，将在后台预热")
                     } else {
-                        Text("未检测到 Models/qwen3-asr-0.6b-8bit，自动使用 X-ASR")
+                        Text("未检测到本地 Qwen3-ASR 权重，自动使用 X-ASR")
                     }
                 }
                 .font(VeloraFont.caption(11))

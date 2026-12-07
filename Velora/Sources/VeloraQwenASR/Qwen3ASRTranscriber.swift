@@ -19,20 +19,35 @@ public actor Qwen3ASRTranscriber {
             self.maxTokens = maxTokens
         }
 
-        public static let defaultDirectoryNames = [
+        public static let defaultDirectoryNames24GB = [
+            "qwen3-asr-1.7b-4bit",
+            "Qwen3-ASR-1.7B-4bit",
             "qwen3-asr-0.6b-8bit",
             "Qwen3-ASR-0.6B-8bit",
+            "qwen3-asr",
+        ]
+
+        public static let defaultDirectoryNames16GB = [
+            "qwen3-asr-0.6b-8bit",
+            "Qwen3-ASR-0.6B-8bit",
+            "qwen3-asr-1.7b-4bit",
+            "Qwen3-ASR-1.7B-4bit",
             "qwen3-asr",
         ]
 
         /// Resolves the local Qwen3-ASR MLX model directory from:
         /// 1. `VELORA_QWEN_ASR_MODEL_DIR`
         /// 2. `Models/<name>` under `VELORA_SENSEVOICE_ROOT`, cwd, or `~/workspace/velora`
-        /// 3. Local Hugging Face cache snapshot for `mlx-community/Qwen3-ASR-0.6B-8bit`
+        ///    (prefers 1.7B-4bit on >=24 GB Macs for 0.7% zh-en CER; 0.6B-8bit on <=16 GB)
+        /// 3. Local Hugging Face cache snapshots
         public static func resolvedDefault(
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> Configuration? {
             let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let physicalGB = ProcessInfo.processInfo.physicalMemory / (1 << 30)
+            let prefer17B = physicalGB >= 24
+            let dirNames = prefer17B ? defaultDirectoryNames24GB : defaultDirectoryNames16GB
+
             var candidates: [String] = []
             if let explicit = environment["VELORA_QWEN_ASR_MODEL_DIR"], !explicit.isEmpty {
                 candidates.append(explicit)
@@ -43,16 +58,21 @@ public actor Qwen3ASRTranscriber {
                 "\(home)/workspace/velora",
             ].compactMap { $0 }
             for root in roots {
-                for name in defaultDirectoryNames {
+                for name in dirNames {
                     candidates.append("\(root)/Models/\(name)")
                 }
             }
 
-            // Fallback to HF hub snapshot if already downloaded locally
-            let hfSnapshotsDir = "\(home)/.cache/huggingface/hub/models--mlx-community--Qwen3-ASR-0.6B-8bit/snapshots"
-            if let entries = try? FileManager.default.contentsOfDirectory(atPath: hfSnapshotsDir) {
-                for entry in entries.sorted().reversed() {
-                    candidates.append("\(hfSnapshotsDir)/\(entry)")
+            // Fallback to HF hub snapshots if already downloaded locally
+            let hfModels = prefer17B
+                ? ["models--mlx-community--Qwen3-ASR-1.7B-4bit", "models--mlx-community--Qwen3-ASR-0.6B-8bit"]
+                : ["models--mlx-community--Qwen3-ASR-0.6B-8bit", "models--mlx-community--Qwen3-ASR-1.7B-4bit"]
+            for hfModel in hfModels {
+                let hfSnapshotsDir = "\(home)/.cache/huggingface/hub/\(hfModel)/snapshots"
+                if let entries = try? FileManager.default.contentsOfDirectory(atPath: hfSnapshotsDir) {
+                    for entry in entries.sorted().reversed() {
+                        candidates.append("\(hfSnapshotsDir)/\(entry)")
+                    }
                 }
             }
 
@@ -62,6 +82,14 @@ public actor Qwen3ASRTranscriber {
                 }
             }
             return nil
+        }
+
+        /// Human-readable short badge (e.g. "Qwen3-ASR 1.7B" or "Qwen3-ASR 0.6B").
+        public var shortDisplayName: String {
+            let lower = modelDirectory.path.lowercased()
+            if lower.contains("1.7b") { return "Qwen3-ASR 1.7B" }
+            if lower.contains("0.6b") { return "Qwen3-ASR 0.6B" }
+            return "Qwen3-ASR"
         }
 
         private static func isCompleteModelDirectory(_ path: String) -> Bool {
@@ -75,7 +103,7 @@ public actor Qwen3ASRTranscriber {
         }
     }
 
-    public let configuration: Configuration
+    public nonisolated let configuration: Configuration
     private var model: Qwen3ASRModel?
 
     public init(configuration: Configuration) {

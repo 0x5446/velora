@@ -442,3 +442,51 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     #expect(pairs.contains(VeloraTextDiff.CorrectionPair(from: "gymna", to: "Gemini")))
     #expect(pairs.contains(VeloraTextDiff.CorrectionPair(from: "pro", to: "Pro")))
 }
+
+@Test func preservationGuardAllowsRepetitionDedupAndSelfRepairButBlocksHallucination() async throws {
+    // 1. Exact repetition dedup shrinks length ~50% but is 100% grounded in source.
+    let dedupEngine = SpeculativeComposeEngine(polishedText: "Can you tell me something I didn't know?")
+    let dedupResult = try await dedupEngine.compose(
+        ComposeRequest(
+            text: "So can you tell me something I didn't know? Can you tell me something I didn't know?",
+            mode: .input,
+            sourceLanguage: "en",
+            targetLanguage: nil,
+            context: ContextSnapshot(appBundle: "com.tinyspeck.slackmacgap", windowTitle: "", selectedText: "", nearbyText: "", mode: .input),
+            glossary: []
+        )
+    )
+    #expect(dedupResult.polishedText == "Can you tell me something I didn't know?")
+    #expect(dedupResult.warnings.isEmpty)
+
+    // 2. Chinese self-correction ("Oh, 不是...而是...") must not be rolled back.
+    let repairEngine = SpeculativeComposeEngine(polishedText: "我们上周忘了发周报。")
+    let repairResult = try await repairEngine.compose(
+        ComposeRequest(
+            text: "我们上周忘了写周报。Oh, 不是，我们上周不是忘了写，而是忘了发周报。",
+            mode: .input,
+            sourceLanguage: "zh",
+            targetLanguage: nil,
+            context: ContextSnapshot(appBundle: "com.apple.Notes", windowTitle: "", selectedText: "", nearbyText: "", mode: .input),
+            glossary: []
+        )
+    )
+    #expect(repairResult.polishedText == "我们上周忘了发周报。")
+    #expect(repairResult.warnings.isEmpty)
+
+    // 3. Genuine ungrounded hallucination must STILL be rejected.
+    let hallucinationEngine = SpeculativeComposeEngine(
+        polishedText: "Sure! Here are five fun facts about golden retrievers and poodles."
+    )
+    let hallucinationResult = try await hallucinationEngine.compose(
+        ComposeRequest(
+            text: "Can you tell me something I didn't know about Swift concurrency",
+            mode: .input,
+            sourceLanguage: "en",
+            targetLanguage: nil,
+            context: ContextSnapshot(appBundle: "com.apple.Notes", windowTitle: "", selectedText: "", nearbyText: "", mode: .input),
+            glossary: []
+        )
+    )
+    #expect(hallucinationResult.warnings.contains("compose_polished_guard:excessive_rewrite"))
+}
