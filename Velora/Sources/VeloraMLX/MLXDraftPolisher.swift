@@ -126,6 +126,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         text: String,
         sourceLanguage: String,
         targetLanguage: String,
+        terms: [String] = [],
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PolishResult {
         guard supportsV6Modes else {
@@ -139,7 +140,9 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             userMessage: SpeculativePolishAssets.translateUserMessage(
                 text: text,
                 sourceLanguage: sourceLanguage,
-                targetLanguage: targetLanguage
+                targetLanguage: targetLanguage,
+                format: configuration.format,
+                terms: terms
             ),
             draft: [],
             usePromptLookup: false,

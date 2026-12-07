@@ -120,19 +120,32 @@ public enum SpeculativePolishAssets {
         }
     }
 
-    /// v6 translate-mode user message (byte-identical to `user_msg` in experiments/v6/sft_data.py).
+    /// v6/v7 translate-mode user message (byte-identical to `v7_prompt.py` / `sft_data.py`).
     /// Takes the polished source text from step 1 (two-step translate).
+    /// When `format == .v7` and `terms` is non-empty, inserts `<terms>...</terms>\n`;
+    /// when `terms` is empty, omits the `<terms>` line completely.
     public static func translateUserMessage(
         text: String,
         sourceLanguage: String,
-        targetLanguage: String
+        targetLanguage: String,
+        format: PromptFormat = .v6,
+        terms: [String] = []
     ) -> String {
         let normalizedSource = TranslationLanguageResolver.normalizedLanguage(sourceLanguage)
         let source = ["auto", "und", "unknown", ""].contains(normalizedSource)
             ? languageTag(transcript: text)
             : normalizedSource
         let target = TranslationLanguageResolver.normalizedLanguage(targetLanguage)
-        return "<mode>translate</mode><lang>\(source)</lang><target>\(target)</target>\n<text>\(text)</text>"
+        let header = "<mode>translate</mode><lang>\(source)</lang><target>\(target)</target>\n"
+        if format == .v7 {
+            let cleanedTerms = terms
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanedTerms.isEmpty {
+                return "\(header)<terms>\(cleanedTerms.joined(separator: ", "))</terms>\n<text>\(text)</text>"
+            }
+        }
+        return "\(header)<text>\(text)</text>"
     }
 
     /// v6 command-mode user message (byte-identical to `user_msg` in experiments/v6/sft_data.py).

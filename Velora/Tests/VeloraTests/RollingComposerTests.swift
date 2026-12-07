@@ -351,6 +351,25 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     )
     #expect(withoutTerms == "<mode>dictate</mode><lang>en</lang><app>chat</app>\n<transcript>hello world</transcript>")
     #expect(!withoutTerms.contains("<terms>"))
+
+    let translateWithTerms = SpeculativePolishAssets.translateUserMessage(
+        text: "测试一下 Gemini",
+        sourceLanguage: "zh",
+        targetLanguage: "en",
+        format: .v7,
+        terms: ["Gemini", "Velora"]
+    )
+    #expect(translateWithTerms == "<mode>translate</mode><lang>zh</lang><target>en</target>\n<terms>Gemini, Velora</terms>\n<text>测试一下 Gemini</text>")
+
+    let translateWithoutTerms = SpeculativePolishAssets.translateUserMessage(
+        text: "测试一下",
+        sourceLanguage: "zh",
+        targetLanguage: "en",
+        format: .v7,
+        terms: []
+    )
+    #expect(translateWithoutTerms == "<mode>translate</mode><lang>zh</lang><target>en</target>\n<text>测试一下</text>")
+    #expect(!translateWithoutTerms.contains("<terms>"))
 }
 
 @Test func streamingTranscriptPreviewCombinesConfirmedAndPartialTail() {
