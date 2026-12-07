@@ -42,6 +42,9 @@ struct MacSettingsView: View {
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
     @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
     @AppStorage(MacSpeculativePolishSettings.modelProfileKey) private var polishModelProfileRaw = SpeculativePolishProfile.quality.rawValue
+    @AppStorage(MacHotKeyTriggerStyle.defaultsKey) private var triggerStyleRaw = MacHotKeyTriggerStyle.hybrid.rawValue
+    @AppStorage(MacHUDTranscriptSettings.enabledKey) private var hudLiveTranscript = true
+    @AppStorage(MacSoundFeedbackSettings.enabledKey) private var soundFeedbackEnabled = true
     @State private var loadedPolishModelName = MacSpeculativeEngines.shared.loadedModelName
     @State private var isLoadingPolishModel = MacSpeculativeEngines.shared.isLoadingModel
     @AppStorage(MacLearningSettings.learningEnabledKey) private var learningEnabled = true
@@ -122,6 +125,13 @@ struct MacSettingsView: View {
                     Text(preset.displayName).tag(preset)
                 }
             }
+            Picker("触发方式", selection: $triggerStyleRaw) {
+                ForEach(MacHotKeyTriggerStyle.allCases) { style in
+                    Text(style.displayName).tag(style.rawValue)
+                }
+            }
+            Toggle("录音时显示实时转写字幕", isOn: $hudLiveTranscript)
+            Toggle("柔和提示音", isOn: $soundFeedbackEnabled)
             if let conflict = MacHotKeyConflictDetector.functionKeyConflict(for: hotKeys.preferences) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -146,7 +156,7 @@ struct MacSettingsView: View {
         } header: {
             Text("快捷键")
         } footer: {
-            Text("按一下开始说话，再按一下结束并上屏。")
+            Text("智能混合模式：按住 Fn 说话、松手即上屏；轻点一下 Fn 进入免提长录音，再点结束。")
         }
     }
 

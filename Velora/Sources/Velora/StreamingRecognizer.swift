@@ -2,6 +2,9 @@ import Foundation
 
 /// Events a streaming recognizer emits while audio is still arriving.
 public enum StreamingRecognizerEvent: Sendable, Equatable {
+    /// Live in-progress transcript (confirmed text + current uncommitted tail),
+    /// for HUD preview while speaking. May revise its tail until endpoint.
+    case partial(String)
     /// The full confirmed transcript so far. Confirmed text is append-only:
     /// every value starts with the previous one.
     case confirmed(String)
@@ -51,6 +54,13 @@ public struct StreamingTranscript: Sendable, Equatable {
     /// Release is a commit, not a speculative trigger, so no endpoint event.
     public mutating func finish(_ segment: String) -> [StreamingRecognizerEvent] {
         append(segment) ? [.confirmed(confirmed)] : []
+    }
+
+    /// Live preview combining confirmed text with the current uncommitted tail.
+    public func preview(with currentSegment: String) -> String {
+        let trimmed = currentSegment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return confirmed }
+        return Self.clean(Self.join(confirmed, trimmed))
     }
 
     private mutating func append(_ segment: String) -> Bool {

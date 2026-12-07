@@ -24,6 +24,12 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
         public var endpointTrailingSilence: Float = 0.3
         /// Silence fed on release; shorter loses sentence-final words.
         public var tailPaddingSeconds: Double = 1.5
+        /// Use `modified_beam_search` with `modeling_unit = "bpe"` and
+        /// `xasr_bpe.vocab` so per-stream raw-text hotwords bias recognition
+        /// across English, CJK, and mixed terms.
+        public var enableHotwordBeamSearch = true
+        public var maxActivePaths = 8
+        public var hotwordsScore: Float = 2.0
 
         public init(modelDirectory: URL) {
             self.modelDirectory = modelDirectory
@@ -55,8 +61,9 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
             return nil
         }
 
-        /// Picks files like the harness: int8 encoder/joiner, plain decoder.
-        func modelFiles() throws -> (tokens: String, encoder: String, decoder: String, joiner: String) {
+        /// Picks files like the harness: int8 encoder/joiner, plain decoder,
+        /// plus optional `xasr_bpe.vocab` for SentencePiece BPE hotword biasing.
+        func modelFiles() throws -> (tokens: String, encoder: String, decoder: String, joiner: String, bpeVocab: String?) {
             let names = try FileManager.default.contentsOfDirectory(atPath: modelDirectory.path).sorted()
             func pick(_ prefix: String) throws -> String {
                 let match = names.first {
@@ -67,7 +74,9 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
             }
             let tokens = modelDirectory.appendingPathComponent("tokens.txt").path
             guard FileManager.default.fileExists(atPath: tokens) else { throw XASRError.missingModelFile("tokens.txt") }
-            return (tokens, try pick("encoder"), try pick("decoder"), try pick("joiner"))
+            let vocabPath = modelDirectory.appendingPathComponent("xasr_bpe.vocab").path
+            let bpeVocab = FileManager.default.fileExists(atPath: vocabPath) ? vocabPath : nil
+            return (tokens, try pick("encoder"), try pick("decoder"), try pick("joiner"), bpeVocab)
         }
     }
 
@@ -78,6 +87,7 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
 
     public let configuration: Configuration
     private let recognizer: OpaquePointer
+    private let hotwordsActive: Bool
     private let queue = DispatchQueue(label: "app.velora.xasr", qos: .userInitiated)
     /// Confined to `queue`.
     private var session: Session?
@@ -87,6 +97,7 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
         let sampleRate: Int
         let continuation: AsyncStream<StreamingRecognizerEvent>.Continuation
         var transcript = StreamingTranscript()
+        var lastPreview = ""
 
         init(stream: OpaquePointer, sampleRate: Int, continuation: AsyncStream<StreamingRecognizerEvent>.Continuation) {
             self.stream = stream
@@ -99,6 +110,8 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
     public init(configuration: Configuration) throws {
         self.configuration = configuration
         let files = try configuration.modelFiles()
+        let useBpeHotwords = configuration.enableHotwordBeamSearch && files.bpeVocab != nil
+        self.hotwordsActive = useBpeHotwords
         let transducer = sherpaOnnxOnlineTransducerModelConfig(
             encoder: files.encoder,
             decoder: files.decoder,
@@ -107,7 +120,9 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
         let model = sherpaOnnxOnlineModelConfig(
             tokens: files.tokens,
             transducer: transducer,
-            numThreads: configuration.numThreads
+            numThreads: configuration.numThreads,
+            modelingUnit: useBpeHotwords ? "bpe" : "cjkchar",
+            bpeVocab: useBpeHotwords ? (files.bpeVocab ?? "") : ""
         )
         var config = sherpaOnnxOnlineRecognizerConfig(
             featConfig: sherpaOnnxFeatureConfig(sampleRate: 16_000, featureDim: 80),
@@ -116,7 +131,9 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
             rule1MinTrailingSilence: 2.4,
             rule2MinTrailingSilence: configuration.endpointTrailingSilence,
             rule3MinUtteranceLength: 300,
-            decodingMethod: "greedy_search"
+            decodingMethod: useBpeHotwords ? "modified_beam_search" : "greedy_search",
+            maxActivePaths: configuration.maxActivePaths,
+            hotwordsScore: configuration.hotwordsScore
         )
         guard let recognizer = SherpaOnnxCreateOnlineRecognizer(&config) else {
             throw XASRError.recognizerCreationFailed
@@ -133,10 +150,27 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
     }
 
     public func start(sampleRate: Int) -> AsyncStream<StreamingRecognizerEvent> {
+        start(sampleRate: sampleRate, hotwords: [])
+    }
+
+    /// Starts a streaming session with optional per-utterance hotwords (passed as
+    /// raw plain text to sherpa-onnx `modified_beam_search` with `bpe` modeling).
+    public func start(sampleRate: Int, hotwords: [String]) -> AsyncStream<StreamingRecognizerEvent> {
         let (events, continuation) = AsyncStream<StreamingRecognizerEvent>.makeStream()
+        let hotwordsBuffer = hotwordsActive
+            ? ScreenTermExtractor.formatHotwordsBuffer(phrases: hotwords)
+            : ""
         queue.async { [self] in
             if let session { close(session) }
-            guard let stream = SherpaOnnxCreateOnlineStream(recognizer) else {
+            let createdStream: OpaquePointer?
+            if !hotwordsBuffer.isEmpty {
+                createdStream = hotwordsBuffer.withCString { ptr in
+                    SherpaOnnxCreateOnlineStreamWithHotwords(recognizer, ptr)
+                } ?? SherpaOnnxCreateOnlineStream(recognizer)
+            } else {
+                createdStream = SherpaOnnxCreateOnlineStream(recognizer)
+            }
+            guard let stream = createdStream else {
                 continuation.finish()
                 return
             }
@@ -151,13 +185,19 @@ public final class XASRRecognizer: StreamingRecognizer, @unchecked Sendable {
             guard let session else { return }
             feed(samples, to: session)
             decodeReady(session)
+            let segment = currentText(session)
+            let preview = session.transcript.preview(with: segment)
+            if !preview.isEmpty, preview != session.lastPreview {
+                session.lastPreview = preview
+                session.continuation.yield(.partial(preview))
+            }
             // pipeline.py _xasr_feed: read the hypothesis, and at an endpoint
             // confirm it and reset (also when it is empty).
             guard SherpaOnnxOnlineStreamIsEndpoint(recognizer, session.stream) != 0 else { return }
-            let segment = currentText(session)
             for event in session.transcript.endpoint(segment) {
                 session.continuation.yield(event)
             }
+            session.lastPreview = session.transcript.confirmed
             SherpaOnnxOnlineStreamReset(recognizer, session.stream)
         }
     }

@@ -126,7 +126,7 @@ struct VeloraDiagnostics {
           VeloraDiagnostics accessibility [--prompt]
           VeloraDiagnostics insert-focused --text TEXT [--delay 3]
           VeloraDiagnostics audio-record [--seconds 2] [--output /tmp/test.caf]
-          VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--model-dir DIR] [--quiet]
+          VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--hotwords "A,B"] [--no-hotword-beam] [--model-dir DIR] [--quiet]
           VeloraDiagnostics dictate-replay AUDIO... [--speed 1] [--no-draft] [--gap-ms 350] [--model-dir DIR] [--polish-model-dir DIR] [--out rows.json] [--quiet]
         """
     }
@@ -641,8 +641,15 @@ func asrStreamReport(arguments: [String], options: DiagnosticOptions) async thro
     let gapMS = options.intValue("--gap-ms", default: 350)
     let chunkMS = options.intValue("--chunk-ms", default: 100)
     let quiet = options.flag("--quiet")
+    let hotwords = options.optionalValue("--hotwords")?
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty } ?? []
 
-    let configuration = try xasrConfiguration(options: options)
+    var configuration = try xasrConfiguration(options: options)
+    if options.flag("--no-hotword-beam") {
+        configuration.enableHotwordBeamSearch = false
+    }
 
     let loadStart = Date()
     let recognizer = try XASRRecognizer(configuration: configuration)
@@ -652,7 +659,7 @@ func asrStreamReport(arguments: [String], options: DiagnosticOptions) async thro
     let audioMS = replayer.audioMS
 
     let start = Date()
-    let events = recognizer.start(sampleRate: replayer.outputSampleRate)
+    let events = recognizer.start(sampleRate: replayer.outputSampleRate, hotwords: hotwords)
     let log = EventLog(start: start, quiet: quiet)
     let collector = Task {
         for await event in events { log.record(event) }
@@ -672,6 +679,7 @@ func asrStreamReport(arguments: [String], options: DiagnosticOptions) async thro
             "audio": audioPath,
             "model": configuration.modelDirectory.lastPathComponent,
             "speed": "\(speed)",
+            "hotwords": hotwords.joined(separator: ", "),
             "events": log.lines.joined(separator: "\n"),
         ],
         metrics: [
@@ -710,6 +718,8 @@ private final class EventLog: @unchecked Sendable {
         let line: String
         let stamp = "t=\(elapsedMS(since: start))ms audio=\(audioMS)ms"
         switch event {
+        case .partial:
+            return
         case .confirmed(let text):
             line = "\(stamp) confirmed \(text)"
         case .endpoint(let seq, _):

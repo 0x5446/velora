@@ -5,7 +5,7 @@ import Carbon
 import Velora
 import SwiftUI
 
-private enum MacProductCopy {
+enum MacControllerCopy {
     static let name = "Velora"
     static let subtitle = "本地语音输入"
     static var hotKey: String {
@@ -70,7 +70,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func configureStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.toolTip = "\(MacProductCopy.name) · \(MacProductCopy.subtitle)"
+        item.button?.toolTip = "\(MacControllerCopy.name) · \(MacControllerCopy.subtitle)"
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -83,12 +83,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let symbol = dictationController.isRecordingActive ? "record.circle" : "waveform"
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: MacProductCopy.name) {
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: MacControllerCopy.name) {
             button.image = image
             button.title = ""
         } else {
             button.image = nil
-            button.title = MacProductCopy.name
+            button.title = MacControllerCopy.name
         }
     }
 
@@ -103,16 +103,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         do {
-            try hotKeyCenter.register(preferences: preferences) { [weak self] invocation in
+            try hotKeyCenter.register(preferences: preferences) { [weak self] event in
                 Task { @MainActor in
-                    switch invocation {
-                    case .capture:
-                        self?.dictationController.toggleRecordingFromHotKey()
-                    case .translate:
-                        self?.dictationController.toggleTranslationFromHotKey()
-                    case .command:
-                        self?.dictationController.toggleCommandFromHotKey()
-                    }
+                    self?.dictationController.handleHotKeyEvent(event)
                 }
             }
             if let conflict = MacHotKeyConflictDetector.functionKeyConflict(for: preferences) {
@@ -159,7 +152,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if MacDeveloperModeStore.shared.isEnabled {
             menu.addItem(developerMenuItem())
         }
-        menu.addItem(menuItem("退出 \(MacProductCopy.name)", #selector(quitVelora), key: "q"))
+        menu.addItem(menuItem("退出 \(MacControllerCopy.name)", #selector(quitVelora), key: "q"))
     }
 
     private func menuItem(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -272,7 +265,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let hosting = NSHostingController(rootView: MacSettingsView())
             hosting.sizingOptions = .preferredContentSize
             let window = NSWindow(contentViewController: hosting)
-            window.title = "\(MacProductCopy.name) 设置"
+            window.title = "\(MacControllerCopy.name) 设置"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
             window.center()
@@ -304,6 +297,9 @@ final class MacDictationController {
         },
         onRetranslate: { [weak self] in
             self?.retranslatePendingReview()
+        },
+        onSwapLanguages: { [weak self] in
+            self?.swapPendingReviewLanguages()
         }
     )
     private lazy var commandResultPanel = MacCommandResultPanelController(
@@ -334,6 +330,8 @@ final class MacDictationController {
     private var pipelineTask: Task<Void, Never>?
     private var pipelineGeneration = 0
     private var recordingGeneration = 0
+    private var recordingStartedByCurrentKeyPress = false
+    private var pendingReleaseStop = false
     private var lastInsertion: MacLastInsertionRecord?
     private let postInsertObserver = MacPostInsertObserver()
     private var undoMonitor: Any?
@@ -422,6 +420,42 @@ final class MacDictationController {
         _ = cancelActiveFlow()
     }
 
+    func handleHotKeyEvent(_ event: MacHotKeyEvent) {
+        switch event {
+        case .press(let invocation):
+            let wasBusy = isRecording || recordingStartTask != nil
+            let hadPendingReview = pendingReview != nil
+            let hadPendingCommand = pendingCommandResult != nil
+            switch invocation {
+            case .capture:
+                toggleRecordingFromHotKey()
+            case .translate:
+                toggleTranslationFromHotKey()
+            case .command:
+                toggleCommandFromHotKey()
+            }
+            let startedRecording = !wasBusy && (isRecording || recordingStartTask != nil)
+            recordingStartedByCurrentKeyPress = startedRecording && (invocation == .command ? !hadPendingCommand : (!hadPendingReview && !hadPendingCommand))
+            pendingReleaseStop = false
+        case .release(_, let heldDuration):
+            guard recordingStartedByCurrentKeyPress else {
+                return
+            }
+            recordingStartedByCurrentKeyPress = false
+            let style = MacHotKeyTriggerStyle.current
+            let shouldStopOnRelease = (style == .hold)
+                || (style == .hybrid && heldDuration >= MacHotKeyTriggerStyle.holdThresholdSeconds)
+            guard shouldStopOnRelease else {
+                return
+            }
+            if isRecording {
+                stopAndRunPipeline()
+            } else if recordingStartTask != nil {
+                pendingReleaseStop = true
+            }
+        }
+    }
+
     func toggleRecordingFromHotKey() {
         if pendingReview != nil {
             confirmPendingReview()
@@ -459,6 +493,10 @@ final class MacDictationController {
         if pendingCommandResult != nil {
             dismissCommandResult()
             return
+        }
+
+        if pendingReview != nil {
+            cancelPendingReview()
         }
 
         if isRecording {
@@ -524,7 +562,7 @@ final class MacDictationController {
         floatingPanel.show(
                 MacFloatingStatus(
                     phase: .idle,
-                    title: MacProductCopy.name,
+                    title: MacControllerCopy.name,
                     detail: message,
                     startedAt: nil
                 )
@@ -532,33 +570,31 @@ final class MacDictationController {
         floatingPanel.hide(after: 1.2)
     }
 
-    /// SenseVoice is the primary ASR engine (18× faster, better CER on real
-    /// speech — see docs/ASR_POLISH_TUNING_REPORT.md §3.4); whisper.cpp is the
-    /// automatic fallback when the sidecar assets aren't installed. Held for
-    /// the whole controller lifetime so the resident model stays warm.
-    private let senseVoiceEngine: SenseVoiceASREngine? = SenseVoiceASREngine.Configuration
+    /// SenseVoice is the legacy ASR engine, initialized lazily only if the
+    /// speculative in-process path is disabled or unavailable (avoids ~1.15 GB
+    /// Python sidecar RSS when X-ASR + MLX is active).
+    private lazy var senseVoiceEngine: SenseVoiceASREngine? = SenseVoiceASREngine.Configuration
         .resolvedDefault()
         .map(SenseVoiceASREngine.init)
 
     func prewarmModelMode(_ mode: WhisperModelMode? = nil) {
         let mode = mode ?? settingsStore.load().asrModelMode
-        // With the speculative path active, input mode needs X-ASR + MLX, not
-        // Ollama; translate mode still warms Ollama at each recording start.
+        // With the speculative path active, all three modes (dictate, two-step
+        // translate, command) run in-process via X-ASR + MLX — do not spawn
+        // SenseVoice sidecar or touch Ollama/whisper caches.
         let speculative = Self.speculativePathAvailable
         if speculative {
             MacSpeculativeEngines.shared.prewarm()
+            return
         }
-        Task { [senseVoiceEngine] in
-            if let senseVoiceEngine {
-                try? await senseVoiceEngine.prewarm()
+        let engine = senseVoiceEngine
+        Task {
+            if let engine {
+                try? await engine.prewarm()
             }
-            if speculative {
-                _ = try? WhisperCLIConfiguration.configuration(for: mode).prewarmModelFileCache()
-            } else {
-                _ = await LocalModelPrewarmer.prewarmForMac(
-                    whisper: .configuration(for: mode)
-                )
-            }
+            _ = await LocalModelPrewarmer.prewarmForMac(
+                whisper: .configuration(for: mode)
+            )
         }
     }
 
@@ -584,7 +620,7 @@ final class MacDictationController {
     }
 
     func insertProbeText() {
-        let text = "\(MacProductCopy.name) app insert probe \(Int(Date().timeIntervalSince1970))"
+        let text = "\(MacControllerCopy.name) app insert probe \(Int(Date().timeIntervalSince1970))"
         let outcome = MacPasteboardInserter.insert(text)
         switch outcome {
         case .inserted:
@@ -602,7 +638,7 @@ final class MacDictationController {
                 MacFloatingStatus(
                     phase: .review,
                     title: "已复制，等待授权",
-                    detail: "给 \(MacProductCopy.name) 开启无障碍权限后重启 App，再试一次。",
+                    detail: "给 \(MacControllerCopy.name) 开启无障碍权限后重启 App，再试一次。",
                     startedAt: nil
                 )
             )
@@ -743,7 +779,7 @@ final class MacDictationController {
                 MacFloatingStatus(
                     phase: .review,
                     title: "已复制，等待授权",
-                    detail: "给 \(MacProductCopy.name) 开启无障碍权限后重启 App，再试一次。",
+                    detail: "给 \(MacControllerCopy.name) 开启无障碍权限后重启 App，再试一次。",
                     startedAt: nil
                 )
             )
@@ -825,6 +861,8 @@ final class MacDictationController {
     private func cancelRecording() {
         recordingStartTask?.cancel()
         recordingStartTask = nil
+        recordingStartedByCurrentKeyPress = false
+        pendingReleaseStop = false
         contextPrepTask?.cancel()
         contextPrepTask = nil
         isRecording = false
@@ -835,6 +873,7 @@ final class MacDictationController {
         }
         detachSpeculativeSession()?.cancel()
         detachCommandSession()?.cancel()
+        MacSoundCue.cancelled()
         refreshEscapeCancellationState()
         floatingPanel.show(
             MacFloatingStatus(
@@ -864,14 +903,22 @@ final class MacDictationController {
         )
 
         // Input mode & two-step translate on the speculative path: stream
-        // 16 kHz frames into X-ASR while recording; endpoints drive rolling
-        // dictate regenerations. Nil (legacy path) when disabled or while the
-        // engines are still loading.
+        // 16 kHz frames into X-ASR (with screen + dictionary hotword biasing)
+        // while recording; endpoints drive rolling dictate regenerations and
+        // partial hypotheses stream to the HUD.
         detachSpeculativeSession()?.cancel()
         detachCommandSession()?.cancel()
+        let asrHotwords = quickASRHotwords()
         if (settings.mode == .input || settings.mode == .translate),
            MacSpeculativePolishSettings.isEnabled,
-           let session = MacSpeculativeEngines.shared.makeSession() {
+           let session = MacSpeculativeEngines.shared.makeSession(
+               hotwords: asrHotwords,
+               onPartial: { [weak self] text in
+                   Task { @MainActor in
+                       self?.floatingPanel.updateLiveTranscript(text)
+                   }
+               }
+           ) {
             speculativeSession = session
             audioService.setSpeechFrameHandler { samples in session.accept(samples) }
             // When v5.3 is loaded, step 2 of two-step translate falls back to
@@ -946,15 +993,20 @@ final class MacDictationController {
                 recordingStartTask = nil
                 isRecording = true
                 currentClipStartedAt = Date()
+                MacSoundCue.startRecording()
                 refreshEscapeCancellationState()
                 floatingPanel.show(
                     MacFloatingStatus(
                         phase: .listening,
                         title: modeTitle(for: settings),
-                        detail: "\(MacProductCopy.hotKey) 结束 · Esc 取消",
+                        detail: "\(MacControllerCopy.hotKey) 结束 · Esc 取消",
                         startedAt: Date()
                     )
                 )
+                if pendingReleaseStop {
+                    pendingReleaseStop = false
+                    stopAndRunPipeline()
+                }
                 _ = url
             } catch {
                 guard generation == recordingGeneration else {
@@ -995,8 +1047,20 @@ final class MacDictationController {
         }
 
         let target = MacInsertionTarget.captureFrontmost()
-        let selection = VeloraTextSanitizer.contextText(MacContextProvider.focusedSelectedText(), maxLength: 4_000)
-        guard let session = MacSpeculativeEngines.shared.makeCommandSession(selection: selection) else {
+        let selection = VeloraTextSanitizer.contextText(
+            MacContextProvider.captureSelectedTextForCommand(),
+            maxLength: 4_000
+        )
+        let asrHotwords = quickASRHotwords()
+        guard let session = MacSpeculativeEngines.shared.makeCommandSession(
+            selection: selection,
+            hotwords: asrHotwords,
+            onPartial: { [weak self] text in
+                Task { @MainActor in
+                    self?.floatingPanel.updateLiveTranscript(text)
+                }
+            }
+        ) else {
             floatingPanel.show(
                 MacFloatingStatus(
                     phase: .error,
@@ -1054,6 +1118,7 @@ final class MacDictationController {
                 recordingStartTask = nil
                 isRecording = true
                 currentClipStartedAt = Date()
+                MacSoundCue.startRecording()
                 refreshEscapeCancellationState()
                 floatingPanel.show(
                     MacFloatingStatus(
@@ -1063,6 +1128,10 @@ final class MacDictationController {
                         startedAt: Date()
                     )
                 )
+                if pendingReleaseStop {
+                    pendingReleaseStop = false
+                    stopAndRunPipeline()
+                }
             } catch {
                 guard generation == recordingGeneration else {
                     return
@@ -1088,6 +1157,9 @@ final class MacDictationController {
     private func stopAndRunPipeline() {
         recordingStartTask?.cancel()
         recordingStartTask = nil
+        recordingStartedByCurrentKeyPress = false
+        pendingReleaseStop = false
+        MacSoundCue.stopRecording()
         // stop() delivers the resampler tail to the session before returning.
         let clipOrNil = audioService.stop()
         if commandSession != nil {
@@ -1471,13 +1543,14 @@ final class MacDictationController {
                             startedAt: nil
                         )
                     )
+                    MacSoundCue.inserted()
                     floatingPanel.hide(after: 1.0)
                 case .copiedNeedsAccessibility:
                     floatingPanel.show(
                         MacFloatingStatus(
                             phase: .review,
                             title: "已复制，等待授权",
-                            detail: "结果已复制，需开启无障碍权限后才能自动上屏。\(MacProductCopy.name) 菜单 -> 打开无障碍设置。\(result.finalText.oneLinePreview(maxLength: 56))",
+                            detail: "结果已复制，需开启无障碍权限后才能自动上屏。\(MacControllerCopy.name) 菜单 -> 打开无障碍设置。\(result.finalText.oneLinePreview(maxLength: 56))",
                             startedAt: nil
                         )
                     )
@@ -1622,6 +1695,37 @@ final class MacDictationController {
         startTranslationStep2(for: review, sourceText: review.sourceText, isInitial: true)
     }
 
+    private func quickASRHotwords() -> [String] {
+        let screen = MacContextProvider.quickScreenContext()
+        let glossary: [HotwordCandidate]
+        if let store = memoryStore {
+            glossary = store.listTerms()
+                .filter { !$0.disabled && ($0.promoted || $0.source == "manual") }
+                .prefix(20)
+                .map { HotwordCandidate(term: $0.term, replacement: $0.replacement, score: 5, reasons: []) }
+        } else {
+            glossary = []
+        }
+        return ScreenTermExtractor.extract(
+            windowTitle: screen.windowTitle,
+            nearbyText: screen.nearbyText,
+            glossary: glossary,
+            limit: 20
+        )
+    }
+
+    private func swapPendingReviewLanguages() {
+        guard var review = pendingReview else { return }
+        let newSource = review.targetLanguage
+        let newTarget = review.sourceLanguage
+        review.sourceLanguage = newSource
+        review.targetLanguage = newTarget
+        review.modeSummary = "\(TranslationLanguageResolver.displayName(for: newSource)) → \(TranslationLanguageResolver.displayName(for: newTarget))"
+        pendingReview = review
+        reviewPanel.updateReviewMetadata(review)
+        retranslatePendingReview()
+    }
+
     private func retranslatePendingReview() {
         guard let review = pendingReview else {
             return
@@ -1652,7 +1756,13 @@ final class MacDictationController {
                 let target = try await Self.translateStep2(
                     text: sourceText,
                     sourceLanguage: review.sourceLanguage,
-                    targetLanguage: review.targetLanguage
+                    targetLanguage: review.targetLanguage,
+                    onPartial: { [weak self] partial in
+                        Task { @MainActor in
+                            guard self?.pendingReview?.id == review.id else { return }
+                            self?.reviewPanel.updateStreamingTarget(partial)
+                        }
+                    }
                 )
                 guard !Task.isCancelled, self?.pendingReview?.id == review.id else {
                     return
@@ -1688,11 +1798,12 @@ final class MacDictationController {
     }
 
     /// Step 2 of two-step translate (and ⌘R re-translate): uses the loaded v6
-    /// MLX model when available, falling back to Ollama translation otherwise.
+    /// MLX model (streaming tokens live) when available, falling back to Ollama.
     private static func translateStep2(
         text: String,
         sourceLanguage: String,
-        targetLanguage: String
+        targetLanguage: String,
+        onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> String {
         if MacSpeculativePolishSettings.isEnabled, MacSpeculativeEngines.shared.supportsV6Modes {
             do {
@@ -1702,7 +1813,8 @@ final class MacDictationController {
                         try await MacSpeculativeEngines.shared.translate(
                             text: text,
                             sourceLanguage: sourceLanguage,
-                            targetLanguage: targetLanguage
+                            targetLanguage: targetLanguage,
+                            onPartial: onPartial
                         )
                     }
                 ) {
@@ -1971,2071 +2083,3 @@ final class MacDictationController {
     }
 }
 
-/// Context + hotwords captured while the user was still speaking. Handing
-/// them to the pipeline as constant providers moves那两段工作 out of the
-/// after-release critical path (their trace stages then measure ~0ms).
-struct MacPreparedPipelineContext: Sendable {
-    var snapshot: ContextSnapshot
-    var hotwords: [HotwordCandidate]
-    var correctionExamples: [VeloraCorrectionExample]
-}
-
-struct MacPreparedContextProvider: ContextProvider {
-    var snapshot: ContextSnapshot
-
-    func currentSnapshot(for request: PipelineRunRequest) async -> ContextSnapshot {
-        var snapshot = snapshot
-        snapshot.mode = request.mode
-        snapshot.languagePair = request.targetLanguage.map { "\(request.sourceLanguage)-\($0)" }
-        return snapshot
-    }
-}
-
-struct MacPreparedMemoryStore: MemoryStore {
-    var hotwords: [HotwordCandidate]
-    var correctionExamples: [VeloraCorrectionExample]
-
-    func rankHotwords(for snapshot: ContextSnapshot, limit: Int) async throws -> [HotwordCandidate] {
-        Array(hotwords.prefix(limit))
-    }
-
-    func recentCorrectionExamples(limit: Int) -> [VeloraCorrectionExample] {
-        Array(correctionExamples.prefix(limit))
-    }
-}
-
-private extension Duration {
-    var milliseconds: Int {
-        let components = components
-        return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
-    }
-}
-
-private extension String {
-    func oneLinePreview(maxLength: Int) -> String {
-        let preview = split(whereSeparator: \.isNewline).joined(separator: " ")
-        guard preview.count > maxLength else {
-            return preview
-        }
-        return String(preview.prefix(maxLength)) + "..."
-    }
-}
-
-struct MacContextProvider: ContextProvider {
-    func currentSnapshot(for request: PipelineRunRequest) async -> ContextSnapshot {
-        await MainActor.run {
-            let app = NSWorkspace.shared.frontmostApplication
-            let appBundle = app?.bundleIdentifier ?? "unknown"
-            let windowTitle = VeloraTextSanitizer.contextText(Self.focusedWindowTitle(), maxLength: 160)
-            let selectedText = VeloraTextSanitizer.contextText(Self.focusedSelectedText(), maxLength: 800)
-            let nearbyText = selectedText.isEmpty
-                ? VeloraTextSanitizer.contextText(Self.focusedValuePreview(), maxLength: 400)
-                : selectedText
-            let languagePair = request.targetLanguage.map { "\(request.sourceLanguage)-\($0)" }
-
-            return ContextSnapshot(
-                appBundle: appBundle,
-                windowTitle: windowTitle,
-                selectedText: selectedText,
-                nearbyText: nearbyText,
-                mode: request.mode,
-                languagePair: languagePair,
-                privacyScope: "ephemeral"
-            )
-        }
-    }
-
-    private static func focusedWindowTitle() -> String {
-        guard AXIsProcessTrusted(),
-              let appElement = frontmostApplicationElement(),
-              let window = copyAXElementAttribute(appElement, kAXFocusedWindowAttribute),
-              let title = copyAXAttribute(window, kAXTitleAttribute) as? String else {
-            return ""
-        }
-        return title
-    }
-
-    static func focusedSelectedText() -> String {
-        guard AXIsProcessTrusted(),
-              let element = focusedElement(),
-              !isSensitiveContext(element),
-              let selectedText = copyAXAttribute(element, kAXSelectedTextAttribute) as? String else {
-            return ""
-        }
-        return selectedText
-    }
-
-    private static func focusedValuePreview() -> String {
-        guard AXIsProcessTrusted(),
-              let element = focusedElement(),
-              !isSensitiveContext(element),
-              let value = copyAXAttribute(element, kAXValueAttribute) as? String else {
-            return ""
-        }
-
-        // Context must be local to the insertion point. Prefix-truncating the
-        // whole AXValue gave terminals and long documents their oldest text,
-        // which is usually the least relevant part. AX ranges use NSString
-        // offsets, so slice in UTF-16 space and keep a little more history than
-        // look-ahead. If the host exposes no caret range, the tail is the safest
-        // fallback for append-oriented fields and terminal grids.
-        let nsValue = value as NSString
-        if let rawRange = copyAXAttribute(element, kAXSelectedTextRangeAttribute),
-           CFGetTypeID(rawRange) == AXValueGetTypeID() {
-            var selectedRange = CFRange()
-            let axValue = rawRange as! AXValue
-            if AXValueGetValue(axValue, .cfRange, &selectedRange),
-               selectedRange.location >= 0,
-               selectedRange.length >= 0,
-               selectedRange.location <= nsValue.length {
-                let caretEnd = min(nsValue.length, selectedRange.location + selectedRange.length)
-                let lower = max(0, selectedRange.location - 280)
-                let upper = min(nsValue.length, caretEnd + 120)
-                if upper > lower {
-                    return nsValue.substring(with: NSRange(location: lower, length: upper - lower))
-                }
-            }
-        }
-
-        let lower = max(0, nsValue.length - 400)
-        return nsValue.substring(from: lower)
-    }
-
-    /// Design §10.3: never read from password fields — neither for context
-    /// prompting nor for learning. Secure input flag + secure-field subrole
-    /// cover native AND web password inputs.
-    private static func isSensitiveContext(_ element: AXUIElement) -> Bool {
-        if IsSecureEventInputEnabled() {
-            return true
-        }
-        if let subrole = copyAXAttribute(element, kAXSubroleAttribute) as? String,
-           subrole == (kAXSecureTextFieldSubrole as String) {
-            return true
-        }
-        return false
-    }
-
-    private static func focusedElement() -> AXUIElement? {
-        let systemWide = AXUIElementCreateSystemWide()
-        return copyAXElementAttribute(systemWide, kAXFocusedUIElementAttribute)
-    }
-
-    private static func frontmostApplicationElement() -> AXUIElement? {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            return nil
-        }
-        return AXUIElementCreateApplication(pid)
-    }
-
-    private static func copyAXAttribute(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard error == .success else {
-            return nil
-        }
-        return value
-    }
-
-    private static func copyAXElementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        var value: CFTypeRef?
-        let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard error == .success,
-              let value,
-              CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        return (value as! AXUIElement)
-    }
-}
-
-struct MacPasteboardInsertionEngine: InsertionEngine {
-    func insert(_ request: InsertionRequest) async throws -> InsertionResult {
-        let start = ContinuousClock.now
-        let outcome = await MainActor.run {
-            MacPasteboardInserter.insert(request.text)
-        }
-        let elapsedMS = start.duration(to: ContinuousClock.now).milliseconds
-        return InsertionResult(
-            strategy: .pasteboard,
-            inserted: outcome == .inserted,
-            fallbackText: outcome == .inserted ? nil : request.text,
-            latencyMS: elapsedMS
-        )
-    }
-}
-
-enum MacPasteboardInsertOutcome {
-    case inserted
-    case copiedNeedsAccessibility
-    /// The release-time target app could not be brought back to front.
-    /// Text stays on the clipboard; we never paste into whatever is frontmost.
-    case targetUnavailable
-    case failedToWrite
-}
-
-struct MacInsertionTarget: Equatable {
-    var processIdentifier: pid_t
-    var bundleIdentifier: String
-    var localizedName: String
-
-    var displayName: String {
-        if !localizedName.isEmpty {
-            return localizedName
-        }
-        if !bundleIdentifier.isEmpty {
-            return bundleIdentifier
-        }
-        return "pid=\(processIdentifier)"
-    }
-
-    @MainActor
-    static func captureFrontmost() -> MacInsertionTarget? {
-        guard let app = NSWorkspace.shared.frontmostApplication else {
-            return nil
-        }
-
-        return MacInsertionTarget(
-            processIdentifier: app.processIdentifier,
-            bundleIdentifier: app.bundleIdentifier ?? "",
-            localizedName: app.localizedName ?? ""
-        )
-    }
-
-    @MainActor
-    func activateBeforeInsertion() -> Bool {
-        guard let app = NSRunningApplication(processIdentifier: processIdentifier),
-              !app.isTerminated else {
-            return false
-        }
-
-        if AXIsProcessTrusted() {
-            let appElement = AXUIElementCreateApplication(processIdentifier)
-            let axResult = AXUIElementSetAttributeValue(
-                appElement,
-                kAXFrontmostAttribute as CFString,
-                kCFBooleanTrue
-            )
-            if axResult == .success {
-                return true
-            }
-        }
-
-        return app.activate(options: [])
-    }
-}
-
-@MainActor
-enum MacPasteboardInserter {
-    static func insert(
-        _ text: String,
-        target: MacInsertionTarget? = nil
-    ) -> MacPasteboardInsertOutcome {
-        guard !text.isEmpty else {
-            return .failedToWrite
-        }
-
-        guard AXIsProcessTrusted() else {
-            requestAccessibilityPermissionPrompt()
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            return pasteboard.setString(text, forType: .string)
-                ? .copiedNeedsAccessibility
-                : .failedToWrite
-        }
-
-        let pasteboard = NSPasteboard.general
-        let snapshot = MacPasteboardSnapshot.capture(from: pasteboard)
-        pasteboard.clearContents()
-        guard pasteboard.setString(text, forType: .string) else {
-            snapshot.restoreIfUnchanged(to: pasteboard)
-            return .failedToWrite
-        }
-        // De-facto standard marker (org.nspasteboard.ConcealedType): clipboard
-        // managers skip this transient dictation text instead of archiving it.
-        pasteboard.setString(text, forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-
-        let writtenChangeCount = pasteboard.changeCount
-        // Fail closed: with a known target, never paste into whatever app
-        // happens to be frontmost. Activation must succeed AND the frontmost
-        // app must actually be the target before Cmd+V is posted.
-        if let target {
-            guard target.activateBeforeInsertion() else {
-                return .targetUnavailable
-            }
-            // Cooperative activation can lose the race against the user's
-            // live focus (or plain scheduling): re-assert briefly instead of
-            // failing on a single 80ms check. Still fail-closed after ~0.5s.
-            var isFront = false
-            for _ in 0..<5 {
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier {
-                    isFront = true
-                    break
-                }
-                _ = target.activateBeforeInsertion()
-            }
-            guard isFront else {
-                return .targetUnavailable
-            }
-        }
-        postCommandV()
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            snapshot.restoreIfUnchanged(to: pasteboard, expectedChangeCount: writtenChangeCount)
-        }
-
-        return .inserted
-    }
-
-    private static func requestAccessibilityPermissionPrompt() {
-        let options = [
-            "AXTrustedCheckOptionPrompt": true,
-        ] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-    }
-
-    private static func postCommandV() {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let keyDown = CGEvent(
-            keyboardEventSource: source,
-            virtualKey: CGKeyCode(kVK_ANSI_V),
-            keyDown: true
-        )
-        let keyUp = CGEvent(
-            keyboardEventSource: source,
-            virtualKey: CGKeyCode(kVK_ANSI_V),
-            keyDown: false
-        )
-        keyDown?.flags = .maskCommand
-        keyUp?.flags = .maskCommand
-        keyDown?.post(tap: .cghidEventTap)
-        keyUp?.post(tap: .cghidEventTap)
-    }
-}
-
-struct MacPasteboardSnapshot {
-    private var changeCount: Int
-    private var items: [[NSPasteboard.PasteboardType: Data]]
-
-    static func capture(from pasteboard: NSPasteboard) -> MacPasteboardSnapshot {
-        let items = pasteboard.pasteboardItems?.map { item in
-            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { result, type in
-                result[type] = item.data(forType: type)
-            }
-        } ?? []
-
-        return MacPasteboardSnapshot(
-            changeCount: pasteboard.changeCount,
-            items: items
-        )
-    }
-
-    func restoreIfUnchanged(to pasteboard: NSPasteboard, expectedChangeCount: Int? = nil) {
-        let expected = expectedChangeCount ?? changeCount
-        guard pasteboard.changeCount == expected else {
-            return
-        }
-
-        pasteboard.clearContents()
-        let restoredItems = items.map { itemData in
-            let item = NSPasteboardItem()
-            for (type, data) in itemData {
-                item.setData(data, forType: type)
-            }
-            return item
-        }
-        if !restoredItems.isEmpty {
-            pasteboard.writeObjects(restoredItems)
-        }
-    }
-}
-
-/// What we remember about the most recent successful insertion, so a quick
-/// retry (re-dictating the same thing) or an undo in the target app can be
-/// journaled as negative feedback. Detection is deterministic on purpose:
-/// this signal demotes hotwords, and a false positive is worse than a miss.
-struct MacLastInsertionRecord {
-    var finalText: String
-    var asrText: String
-    var appliedEdits: [TextEdit]
-    var targetBundleID: String?
-    var mode: DictationMode
-    var at: Date
-}
-
-struct MacPendingTranslationReview: Identifiable {
-    let id = UUID()
-    var sourceText: String
-    var targetText: String
-    var sourceLanguage: String
-    var targetLanguage: String
-    var modeSummary: String
-    var latencyDetail: String
-    var warnings: [String]
-    var asrText: String
-    var polishedText: String
-    var sessionID: String
-    var audioRef: String?
-    /// Privacy verdict captured at release time (target field still focused).
-    /// True → this utterance came from a password/blocked surface; the learning
-    /// loop stays off through confirm even though the review panel is showing.
-    var learnBlocked: Bool
-    var appliedEdits: [TextEdit]
-    var target: MacInsertionTarget?
-    var composeObservability: MacComposeObservability
-    /// The side the settings panel promises to insert on plain confirm
-    /// (hotkey / ⌘⏎ / menu). The overlay buttons can still pick either side.
-    var preferredSelection: MacTranslationReviewSelection = .target
-
-    var sourceLanguageDisplayName: String {
-        TranslationLanguageResolver.displayName(for: sourceLanguage)
-    }
-
-    var targetLanguageDisplayName: String {
-        TranslationLanguageResolver.displayName(for: targetLanguage)
-    }
-}
-
-/// Which single-language text to insert. Insertion is never bilingual
-/// (product decision 2026-07-05); the bilingual view lives only in the overlay.
-enum MacTranslationReviewSelection {
-    case source
-    case target
-
-    var actionTitle: String {
-        self == .source ? "上屏原文" : "上屏译文"
-    }
-}
-
-struct MacComposeObservability: Sendable {
-    var engine: String
-    var durationMS: Int
-    var warnings: [String]
-    var contextSource: String
-    var historyHitCount: Int
-
-    var usedFallback: Bool {
-        engine == "rules" || warnings.contains { warning in
-            warning.contains("fallback") || warning.contains("llm_error") || warning.contains("_guard:")
-        }
-    }
-}
-
-/// Locally journaled correction pairs — the raw feed for Phase 2 memory
-/// (hotword/glossary evolution). Result text stays on this machine, same
-/// privacy tier as History; nothing here is ever logged or sent anywhere.
-enum MacCorrectionJournal {
-    static func recordIfEdited(
-        review: MacPendingTranslationReview,
-        editedSource: String,
-        editedTarget: String,
-        insertedSelection: MacTranslationReviewSelection
-    ) {
-        let sourceEdited = editedSource != review.sourceText
-        let targetEdited = editedTarget != review.targetText
-        guard sourceEdited || targetEdited else {
-            return
-        }
-
-        var entry: [String: Any] = [
-            "kind": "translate_review_edit",
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "language_pair": "\(review.sourceLanguage)-\(review.targetLanguage)",
-            "inserted": insertedSelection == .source ? "source" : "target",
-        ]
-        if sourceEdited {
-            entry["source_before"] = review.sourceText
-            entry["source_after"] = editedSource
-        }
-        if targetEdited {
-            entry["target_before"] = review.targetText
-            entry["target_after"] = editedTarget
-        }
-        append(entry)
-    }
-
-    static func recordRetryRedictation(
-        previous: MacLastInsertionRecord,
-        newASRText: String,
-        similarity: Double
-    ) {
-        append([
-            "kind": "retry_redictation",
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "mode": previous.mode.rawValue,
-            "similarity": (similarity * 100).rounded() / 100,
-            "previous_asr": previous.asrText,
-            "previous_final": previous.finalText,
-            "new_asr": newASRText,
-            "applied_edits": previous.appliedEdits.map { ["from": $0.from, "to": $0.to, "reason": $0.reason] },
-        ])
-    }
-
-    static func recordUndoAfterInsert(
-        record: MacLastInsertionRecord,
-        secondsAfterInsert: TimeInterval
-    ) {
-        append([
-            "kind": "undo_after_insert",
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "mode": record.mode.rawValue,
-            "seconds_after_insert": (secondsAfterInsert * 10).rounded() / 10,
-            "final_text": record.finalText,
-            "asr_text": record.asrText,
-            "applied_edits": record.appliedEdits.map { ["from": $0.from, "to": $0.to, "reason": $0.reason] },
-        ])
-    }
-
-    /// Every successful insertion becomes one corpus row carrying the full
-    /// (asr → polished → final) triple. Observer-produced `post_insert_edit`
-    /// rows join on `session_id` to complete the user-final leg — together
-    /// they are the fine-tune dataset (docs/LEARNING_PIPELINE.md).
-    static func recordInsertion(
-        sessionID: String,
-        mode: DictationMode,
-        asrText: String,
-        polishedText: String,
-        finalText: String,
-        appliedEdits: [TextEdit],
-        targetBundleID: String?,
-        language: String,
-        audioRef: String?,
-        composeObservability: MacComposeObservability? = nil
-    ) {
-        // Privacy is enforced by the caller's unified gate (focusedBlockReason
-        // at release time); the learning master switch is enforced in append.
-        var entry: [String: Any] = [
-            "kind": "insertion",
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "session_id": sessionID,
-            "mode": mode.rawValue,
-            "lang": language,
-            "app_bundle": targetBundleID ?? "",
-            "asr_text": asrText,
-            "polished_text": polishedText,
-            "final_text": finalText,
-            "llm_edits": appliedEdits.map { ["from": $0.from, "to": $0.to, "reason": $0.reason] },
-            "audio_ref": audioRef ?? NSNull(),
-        ]
-        if let composeObservability {
-            entry["compose_engine"] = composeObservability.engine
-            entry["compose_duration_ms"] = composeObservability.durationMS
-            entry["compose_fallback"] = composeObservability.usedFallback
-            entry["compose_warnings"] = composeObservability.warnings
-            entry["context_source"] = composeObservability.contextSource
-            entry["correction_history_hit_count"] = composeObservability.historyHitCount
-        }
-        append(entry)
-    }
-
-    static func recordPostInsertEdit(
-        sessionID: String,
-        mode: DictationMode,
-        language: String,
-        appBundle: String,
-        insertedText: String,
-        finalSpan: String,
-        analysis: VeloraEditAnalysis,
-        windowMS: Int,
-        terminatedBy: String,
-        anchorMethod: String
-    ) {
-        // Master switch enforced in append.
-        append([
-            "kind": "post_insert_edit",
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "session_id": sessionID,
-            "mode": mode.rawValue,
-            "lang": language,
-            "app_bundle": appBundle,
-            "inserted_text": insertedText,
-            "user_final_span": finalSpan,
-            "similarity": (analysis.similarity * 100).rounded() / 100,
-            "is_rewrite": analysis.isRewrite,
-            "edit_blocks": analysis.blocks.map {
-                [
-                    "type": $0.kind.rawValue,
-                    "before": $0.before,
-                    "after": $0.after,
-                    "pinyin_distance": $0.pinyinDistance,
-                ] as [String: Any]
-            },
-            "window_ms": windowMS,
-            "terminated_by": terminatedBy,
-            "anchor_method": anchorMethod,
-        ])
-    }
-
-    private static func append(_ entry: [String: Any]) {
-        // Single master-switch chokepoint for EVERY learning write (edit,
-        // retry, undo, insertion, post-insert). Turning learning off stops all
-        // journaling immediately, including the legacy translate/retry/undo
-        // entries that predate the setting.
-        guard MacLearningSettings.learningEnabled else {
-            return
-        }
-        guard let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return
-        }
-        let folder = directory.appendingPathComponent("Velora", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("corrections.jsonl")
-        guard let data = try? JSONSerialization.data(withJSONObject: entry),
-              let line = String(data: data, encoding: .utf8) else {
-            return
-        }
-        if let handle = try? FileHandle(forWritingTo: file) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: Data((line + "\n").utf8))
-        } else {
-            try? Data((line + "\n").utf8).write(to: file)
-        }
-    }
-}
-
-@MainActor
-final class MacTranslationReviewPanelModel: ObservableObject {
-    @Published var review: MacPendingTranslationReview?
-    @Published var editedSource = ""
-    @Published var editedTarget = ""
-    @Published var isAwaitingInitialTranslation = false
-    @Published var isRetranslating = false
-    @Published var retranslateIssue = ""
-    var onConfirm: ((MacTranslationReviewSelection) -> Void)?
-    var onCancel: (() -> Void)?
-    var onRetranslate: (() -> Void)?
-    private var autoRetranslateTask: Task<Void, Never>?
-    /// Last source text an AUTO retranslate fired for: stops the debounce
-    /// from re-firing on the same text (including after a failed attempt —
-    /// the user has to touch the source again to retry automatically).
-    private var lastAutoRetranslatedSource: String?
-
-    var sourceWasEdited: Bool {
-        guard let review else {
-            return false
-        }
-        return editedSource != review.sourceText
-    }
-
-    func resetTransients() {
-        autoRetranslateTask?.cancel()
-        autoRetranslateTask = nil
-        lastAutoRetranslatedSource = nil
-    }
-
-    /// Editing the source is a request for a fresh translation — don't make
-    /// the user hunt for the button. Debounced so it fires once, after
-    /// typing pauses, never mid-edit and never while a retranslate runs.
-    func sourceEditDidChange() {
-        autoRetranslateTask?.cancel()
-        guard sourceWasEdited, !isRetranslating else {
-            return
-        }
-        let snapshot = editedSource
-        guard snapshot != lastAutoRetranslatedSource,
-              !snapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        autoRetranslateTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard let self, !Task.isCancelled else {
-                return
-            }
-            guard self.sourceWasEdited, !self.isRetranslating,
-                  self.editedSource == snapshot,
-                  snapshot != self.lastAutoRetranslatedSource else {
-                return
-            }
-            self.lastAutoRetranslatedSource = snapshot
-            self.onRetranslate?()
-        }
-    }
-}
-
-/// Borderless non-activating panels refuse key status by default; the overlay
-/// hosts editable text, so it must be able to take keyboard focus without
-/// activating the app (the target app keeps frontmost status for re-insertion).
-final class MacKeyableReviewPanel: NSPanel {
-    override var canBecomeKey: Bool {
-        true
-    }
-}
-
-@MainActor
-final class MacTranslationReviewPanelController {
-    private let model = MacTranslationReviewPanelModel()
-    private lazy var panel: NSPanel = makePanel()
-
-    init(
-        onConfirm: @escaping (MacTranslationReviewSelection) -> Void,
-        onCancel: @escaping () -> Void,
-        onRetranslate: @escaping () -> Void
-    ) {
-        model.onConfirm = onConfirm
-        model.onCancel = onCancel
-        model.onRetranslate = onRetranslate
-    }
-
-    var editedSource: String {
-        model.editedSource
-    }
-
-    var editedTarget: String {
-        model.editedTarget
-    }
-
-    var isAwaitingInitialTranslation: Bool {
-        model.isAwaitingInitialTranslation
-    }
-
-    func editedText(for selection: MacTranslationReviewSelection) -> String {
-        selection == .source ? model.editedSource : model.editedTarget
-    }
-
-    func show(_ review: MacPendingTranslationReview, awaitingInitialTranslation: Bool = false) {
-        model.review = review
-        model.resetTransients()
-        model.editedSource = review.sourceText
-        model.editedTarget = review.targetText
-        model.isAwaitingInitialTranslation = awaitingInitialTranslation
-        model.isRetranslating = awaitingInitialTranslation
-        model.retranslateIssue = ""
-        positionPanel()
-        panel.orderFrontRegardless()
-        panel.makeKey()
-    }
-
-    func hide() {
-        panel.orderOut(nil)
-    }
-
-    func applyInitialTranslation(_ text: String) {
-        model.editedTarget = text
-        model.isAwaitingInitialTranslation = false
-        model.isRetranslating = false
-        model.retranslateIssue = ""
-        if model.sourceWasEdited {
-            model.sourceEditDidChange()
-        }
-    }
-
-    func finishInitialTranslationWithError(_ message: String) {
-        model.isAwaitingInitialTranslation = false
-        model.isRetranslating = false
-        model.retranslateIssue = message
-    }
-
-    func updateTarget(_ text: String) {
-        model.editedTarget = text
-        model.isAwaitingInitialTranslation = false
-        model.retranslateIssue = ""
-    }
-
-    func setRetranslating(_ retranslating: Bool) {
-        model.isRetranslating = retranslating
-    }
-
-    func showRetranslateIssue(_ message: String) {
-        model.retranslateIssue = message
-    }
-
-    private func makePanel() -> NSPanel {
-        let panel = MacKeyableReviewPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        // Shadow is drawn by the card itself via .veloraCard(...); a window
-        // shadow would double up and show the transparent canvas rectangle.
-        panel.hasShadow = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.contentView = NSHostingView(rootView: MacTranslationReviewPanelView(model: model))
-        return panel
-    }
-
-    private func positionPanel() {
-        guard let screen = NSScreen.main else {
-            return
-        }
-
-        let frame = screen.visibleFrame
-        let size = panel.frame.size
-        let origin = NSPoint(
-            x: frame.midX - size.width / 2,
-            // 56 keeps the visible card at the old minY+96 spot now that the
-            // window carries a 40pt transparent shadow margin below the card.
-            y: frame.minY + 56
-        )
-        panel.setFrameOrigin(origin)
-    }
-}
-
-struct MacTranslationReviewPanelView: View {
-    @ObservedObject var model: MacTranslationReviewPanelModel
-    @FocusState private var focusedField: Field?
-
-    enum Field {
-        case source
-        case target
-    }
-
-    var body: some View {
-        if let review = model.review {
-            VStack(alignment: .leading, spacing: 10) {
-                header(review)
-                sourceSection(review)
-                targetSection(review)
-                footer
-            }
-            .padding(16)
-            .frame(width: 560)
-            .veloraCard(radius: VeloraRadius.large, elevation: .high)
-            // Transparent margin so the card's shadow can fade out naturally.
-            // Without it the window is exactly card-sized and the shadow gets
-            // clipped into the four rounded-corner notches, leaving
-            // square-edged shadow remnants at each corner.
-            .padding(40)
-            .onAppear {
-                focusedField = .target
-            }
-        }
-    }
-
-    private func header(_ review: MacPendingTranslationReview) -> some View {
-        HStack(spacing: 8) {
-            Text("确认翻译")
-                .font(VeloraFont.heading(13))
-                .foregroundStyle(Color.veloraInkPrimary)
-            Text(review.modeSummary)
-                .font(VeloraFont.caption(11, weight: .medium))
-                .foregroundStyle(Color.veloraInkSecondary)
-            if !review.warnings.isEmpty {
-                Text("⚠︎ \(review.warnings.joined(separator: " · "))")
-                    .font(VeloraFont.caption(10, weight: .medium))
-                    .foregroundStyle(Color.veloraAccent)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            Spacer()
-            Button {
-                model.onCancel?()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-            .accessibilityLabel("取消")
-        }
-    }
-
-    private func sourceSection(_ review: MacPendingTranslationReview) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("原文 · \(review.sourceLanguageDisplayName)")
-                    .font(VeloraFont.caption(11, weight: .semibold))
-                    .foregroundStyle(Color.veloraInkSecondary)
-                if model.isRetranslating {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if model.sourceWasEdited || model.editedTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        model.onRetranslate?()
-                    } label: {
-                        Label("重新翻译", systemImage: "arrow.triangle.2.circlepath")
-                            .font(VeloraFont.caption(11, weight: .medium))
-                    }
-                    .buttonStyle(.borderless)
-                    .keyboardShortcut("r", modifiers: .command)
-                }
-                if !model.retranslateIssue.isEmpty {
-                    Text(model.retranslateIssue)
-                        .font(VeloraFont.caption(10))
-                        .foregroundStyle(Color.veloraAccent)
-                        .lineLimit(1)
-                }
-                Spacer()
-            }
-
-            TextEditor(text: $model.editedSource)
-                .font(VeloraFont.body(12.5))
-                .scrollContentBackground(.hidden)
-                .padding(7)
-                .frame(height: 76)
-                .veloraTextEditorStyle(isFocused: focusedField == .source)
-                .focused($focusedField, equals: .source)
-                .onChange(of: model.editedSource) { _, _ in
-                    model.sourceEditDidChange()
-                }
-        }
-    }
-
-    private func targetSection(_ review: MacPendingTranslationReview) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("译文 · \(review.targetLanguageDisplayName)")
-                    .font(VeloraFont.caption(11, weight: .semibold))
-                    .foregroundStyle(Color.veloraInkSecondary)
-                Text("将上屏 · 可直接修改")
-                    .font(VeloraFont.caption(10))
-                    .foregroundStyle(Color.veloraInkSecondary.opacity(0.7))
-                Spacer()
-            }
-
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $model.editedTarget)
-                    .font(VeloraFont.body(14))
-                    .lineSpacing(2)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(height: 112)
-                    .veloraTextEditorStyle(isFocused: focusedField == .target)
-                    .focused($focusedField, equals: .target)
-
-                if model.isAwaitingInitialTranslation && model.editedTarget.isEmpty {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在生成翻译…")
-                            .font(VeloraFont.body(13))
-                            .foregroundStyle(Color.veloraInkSecondary)
-                    }
-                    .padding(14)
-                    .allowsHitTesting(false)
-                }
-            }
-        }
-    }
-
-    private var footer: some View {
-        // The prominent ⌘⏎ button always carries the settings-preferred side;
-        // the bordered button is the per-utterance override for the other side.
-        let preferred = model.review?.preferredSelection ?? .target
-        let other: MacTranslationReviewSelection = preferred == .source ? .target : .source
-        let targetEmpty = model.editedTarget.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(spacing: 10) {
-            Text("Esc 取消 · \(MacProductCopy.hotKey) 或 ⌘⏎ \(preferred.actionTitle) · 修改将用于优化热词")
-                .font(VeloraFont.caption(10))
-                .foregroundStyle(Color.veloraInkSecondary.opacity(0.7))
-                .lineLimit(1)
-            Spacer()
-            Button(other.actionTitle) {
-                model.onConfirm?(other)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(other == .target && targetEmpty)
-            Button {
-                model.onConfirm?(preferred)
-            } label: {
-                Label(preferred.actionTitle, systemImage: "keyboard")
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .tint(Color.veloraAccent)
-            .disabled(preferred == .target && targetEmpty)
-            .keyboardShortcut(.return, modifiers: .command)
-        }
-    }
-}
-
-struct MacPendingCommandResult: Identifiable {
-    let id = UUID()
-    var instruction: String
-    var body: String
-    var latencyDetail: String
-    var target: MacInsertionTarget?
-}
-
-@MainActor
-final class MacCommandResultPanelModel: ObservableObject {
-    @Published var pending: MacPendingCommandResult?
-    @Published var editedBody = ""
-    var onCopy: ((String) -> Void)?
-    var onInsert: ((String) -> Void)?
-    var onDismiss: (() -> Void)?
-}
-
-@MainActor
-final class MacCommandResultPanelController {
-    private let model = MacCommandResultPanelModel()
-    private lazy var panel: NSPanel = makePanel()
-
-    init(
-        onCopy: @escaping (String) -> Void,
-        onInsert: @escaping (String) -> Void,
-        onDismiss: @escaping () -> Void
-    ) {
-        model.onCopy = onCopy
-        model.onInsert = onInsert
-        model.onDismiss = onDismiss
-    }
-
-    func show(_ pending: MacPendingCommandResult) {
-        model.pending = pending
-        model.editedBody = pending.body
-        positionPanel()
-        panel.orderFrontRegardless()
-        panel.makeKey()
-    }
-
-    func hide() {
-        panel.orderOut(nil)
-    }
-
-    private func makePanel() -> NSPanel {
-        let panel = MacKeyableReviewPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 320),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.contentView = NSHostingView(rootView: MacCommandResultPanelView(model: model))
-        return panel
-    }
-
-    private func positionPanel() {
-        guard let screen = NSScreen.main else { return }
-        let frame = screen.visibleFrame
-        let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + 56))
-    }
-}
-
-struct MacCommandResultPanelView: View {
-    @ObservedObject var model: MacCommandResultPanelModel
-
-    var body: some View {
-        if let pending = model.pending {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("指令结果")
-                        .font(VeloraFont.heading(13))
-                        .foregroundStyle(Color.veloraInkPrimary)
-                    Text(pending.instruction.oneLinePreview(maxLength: 48))
-                        .font(VeloraFont.caption(11, weight: .medium))
-                        .foregroundStyle(Color.veloraInkSecondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        model.onDismiss?()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("关闭")
-                }
-
-                TextEditor(text: $model.editedBody)
-                    .font(VeloraFont.body(13.5))
-                    .lineSpacing(2)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(height: 164)
-                    .veloraTextEditorStyle(isFocused: true)
-
-                HStack(spacing: 10) {
-                    Text("Esc 关闭 · ⌘C 复制 · ⌘⏎ 插入到光标")
-                        .font(VeloraFont.caption(10))
-                        .foregroundStyle(Color.veloraInkSecondary.opacity(0.7))
-                        .lineLimit(1)
-                    Spacer()
-                    Button("复制") {
-                        model.onCopy?(model.editedBody)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .keyboardShortcut("c", modifiers: .command)
-                    Button {
-                        model.onInsert?(model.editedBody)
-                    } label: {
-                        Label("插入", systemImage: "keyboard")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .tint(Color.veloraAccent)
-                    .keyboardShortcut(.return, modifiers: .command)
-                }
-            }
-            .padding(16)
-            .frame(width: 560)
-            .veloraCard(radius: VeloraRadius.large, elevation: .high)
-            .padding(40)
-        }
-    }
-}
-
-final class MacEscapeHotKeyCenter {
-    private static let signature = OSType(UInt32(ascii: "VESC"))
-    private static let hotKeyID = UInt32(99)
-
-    private var hotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
-    private var enabled = false
-    private let handler: () -> Void
-
-    init(handler: @escaping () -> Void) {
-        self.handler = handler
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        if enabled {
-            guard !self.enabled else {
-                return
-            }
-            do {
-                try register()
-                self.enabled = true
-            } catch {
-                unregisterHotKey()
-                self.enabled = false
-            }
-        } else {
-            unregisterHotKey()
-            self.enabled = false
-        }
-    }
-
-    func invalidate() {
-        unregisterHotKey()
-        if let eventHandlerRef {
-            RemoveEventHandler(eventHandlerRef)
-            self.eventHandlerRef = nil
-        }
-        enabled = false
-    }
-
-    deinit {
-        invalidate()
-    }
-
-    private func register() throws {
-        try installHandlerIfNeeded()
-
-        let hotKeyID = EventHotKeyID(
-            signature: Self.signature,
-            id: Self.hotKeyID
-        )
-        var newRef: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            UInt32(kVK_Escape),
-            0,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &newRef
-        )
-
-        guard status == noErr, let newRef else {
-            throw MacGlobalHotKeyCenter.HotKeyError.registerFailed(status)
-        }
-
-        hotKeyRef = newRef
-    }
-
-    private func unregisterHotKey() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
-        }
-    }
-
-    private func installHandlerIfNeeded() throws {
-        guard eventHandlerRef == nil else {
-            return
-        }
-
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-
-        let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        let installStatus = InstallEventHandler(
-            GetApplicationEventTarget(),
-            { _, event, userData in
-                guard let userData else {
-                    return noErr
-                }
-
-                let center = Unmanaged<MacEscapeHotKeyCenter>.fromOpaque(userData).takeUnretainedValue()
-                var hotKeyID = EventHotKeyID()
-                GetEventParameter(
-                    event,
-                    EventParamName(kEventParamDirectObject),
-                    EventParamType(typeEventHotKeyID),
-                    nil,
-                    MemoryLayout<EventHotKeyID>.size,
-                    nil,
-                    &hotKeyID
-                )
-
-                guard hotKeyID.signature == MacEscapeHotKeyCenter.signature,
-                      hotKeyID.id == MacEscapeHotKeyCenter.hotKeyID else {
-                    return noErr
-                }
-
-                center.handler()
-                return noErr
-            },
-            1,
-            &eventType,
-            selfPointer,
-            &eventHandlerRef
-        )
-
-        guard installStatus == noErr else {
-            throw MacGlobalHotKeyCenter.HotKeyError.installHandlerFailed(installStatus)
-        }
-    }
-}
-
-final class MacEscapeEventTap {
-    private let enabledQueue = DispatchQueue(label: "app.velora.mac.escape-event-tap")
-    private var enabled = false
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private let handler: () -> Void
-
-    init(handler: @escaping () -> Void) {
-        self.handler = handler
-        install()
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        enabledQueue.sync {
-            self.enabled = enabled
-        }
-    }
-
-    func invalidate() {
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-        }
-        if let runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        }
-        eventTap = nil
-        runLoopSource = nil
-        setEnabled(false)
-    }
-
-    deinit {
-        invalidate()
-    }
-
-    private func install() {
-        let mask = CGEventMask(1) << CGEventType.keyDown.rawValue
-        let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, type, event, userData in
-                guard let userData else {
-                    return Unmanaged.passUnretained(event)
-                }
-
-                let bridge = Unmanaged<MacEscapeEventTap>.fromOpaque(userData).takeUnretainedValue()
-                return bridge.handle(type: type, event: event)
-            },
-            userInfo: selfPointer
-        ) else {
-            return
-        }
-
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        if let runLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        }
-        CGEvent.tapEnable(tap: tap, enable: true)
-    }
-
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let eventTap {
-                CGEvent.tapEnable(tap: eventTap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
-        }
-
-        guard type == .keyDown,
-              event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        let shouldCancel = enabledQueue.sync { enabled }
-        guard shouldCancel else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        handler()
-        return nil
-    }
-}
-
-/// Owns the physical Fn key at the session event-tap level so a bare Fn press
-/// can be swallowed before macOS's own "press 🌐 key to switch input source"
-/// handling ever sees it. `NSEvent` global/local monitors can only observe
-/// `flagsChanged`, never consume it, which is why the system action used to
-/// fire alongside (or instead of) Velora's own action.
-final class MacFunctionKeyEventTap {
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private let handler: (CGEvent) -> Bool
-
-    init(handler: @escaping (CGEvent) -> Bool) {
-        self.handler = handler
-        install()
-    }
-
-    func invalidate() {
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: false)
-        }
-        if let runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        }
-        eventTap = nil
-        runLoopSource = nil
-    }
-
-    deinit {
-        invalidate()
-    }
-
-    private func install() {
-        let mask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
-        let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, type, event, userData in
-                guard let userData else {
-                    return Unmanaged.passUnretained(event)
-                }
-
-                let bridge = Unmanaged<MacFunctionKeyEventTap>.fromOpaque(userData).takeUnretainedValue()
-                return bridge.handle(type: type, event: event)
-            },
-            userInfo: selfPointer
-        ) else {
-            return
-        }
-
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        if let runLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        }
-        CGEvent.tapEnable(tap: tap, enable: true)
-    }
-
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let eventTap {
-                CGEvent.tapEnable(tap: eventTap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
-        }
-
-        guard type == .flagsChanged else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        return handler(event) ? nil : Unmanaged.passUnretained(event)
-    }
-}
-
-final class MacGlobalHotKeyCenter {
-    enum HotKeyError: Error {
-        case registerFailed(OSStatus)
-        case installHandlerFailed(OSStatus)
-    }
-
-    private var hotKeyRefs: [EventHotKeyRef] = []
-    private var eventHandlerRef: EventHandlerRef?
-    private var functionKeyEventTap: MacFunctionKeyEventTap?
-    private var pendingFunctionWorkItem: DispatchWorkItem?
-    private var lastModifierFlags: CGEventFlags = []
-    private var functionComboTriggered = false
-    private var functionMappings: [MacHotKeyPreset: MacHotKeyInvocation] = [:]
-    private var handler: ((MacHotKeyInvocation) -> Void)?
-
-    /// When true, a bare Fn press fires without the Fn⇧ disambiguation delay.
-    /// Set by the controller while a capture flow is active, so stopping a
-    /// recording never pays the 140ms wait.
-    var prefersImmediateBareFunction: (() -> Bool)?
-
-    func register(
-        preferences: MacHotKeyPreferences,
-        handler: @escaping (MacHotKeyInvocation) -> Void
-    ) throws {
-        unregister()
-        self.handler = handler
-        functionMappings = [:]
-        if preferences.capture.usesFunctionModifier {
-            functionMappings[preferences.capture] = .capture
-        }
-        if preferences.translate.usesFunctionModifier, functionMappings[preferences.translate] == nil {
-            functionMappings[preferences.translate] = .translate
-        }
-        if preferences.command.usesFunctionModifier, functionMappings[preferences.command] == nil {
-            functionMappings[preferences.command] = .command
-        }
-
-        let carbonAssignments: [(preset: MacHotKeyPreset, invocation: MacHotKeyInvocation, id: UInt32)] = [
-            (preferences.capture, .capture, 1),
-            (preferences.translate, .translate, 2),
-            (preferences.command, .command, 3),
-        ].filter { $0.preset.carbonRegistration != nil }
-
-        if !carbonAssignments.isEmpty {
-            try installCarbonHandlerIfNeeded()
-            var registeredPresets = Set<MacHotKeyPreset>()
-            for assignment in carbonAssignments where !registeredPresets.contains(assignment.preset) {
-                try registerCarbonHotKey(assignment.preset, id: assignment.id)
-                registeredPresets.insert(assignment.preset)
-            }
-        }
-
-        if !functionMappings.isEmpty {
-            installFunctionKeyEventTap()
-        }
-    }
-
-    func unregister() {
-        pendingFunctionWorkItem?.cancel()
-        pendingFunctionWorkItem = nil
-
-        for hotKeyRef in hotKeyRefs {
-            UnregisterEventHotKey(hotKeyRef)
-        }
-        hotKeyRefs.removeAll()
-
-        if let eventHandlerRef {
-            RemoveEventHandler(eventHandlerRef)
-            self.eventHandlerRef = nil
-        }
-
-        functionKeyEventTap?.invalidate()
-        functionKeyEventTap = nil
-
-        handler = nil
-        functionMappings.removeAll()
-        lastModifierFlags = []
-        functionComboTriggered = false
-    }
-
-    deinit {
-        unregister()
-    }
-
-    private func installCarbonHandlerIfNeeded() throws {
-        guard eventHandlerRef == nil else {
-            return
-        }
-
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-
-        let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        let installStatus = InstallEventHandler(
-            GetApplicationEventTarget(),
-            { _, event, userData in
-                guard let userData else {
-                    return noErr
-                }
-
-                let center = Unmanaged<MacGlobalHotKeyCenter>.fromOpaque(userData).takeUnretainedValue()
-                var hotKeyID = EventHotKeyID()
-                GetEventParameter(
-                    event,
-                    EventParamName(kEventParamDirectObject),
-                    EventParamType(typeEventHotKeyID),
-                    nil,
-                    MemoryLayout<EventHotKeyID>.size,
-                    nil,
-                    &hotKeyID
-                )
-
-                switch hotKeyID.id {
-                case 1:
-                    center.handler?(.capture)
-                case 2:
-                    center.handler?(.translate)
-                case 3:
-                    center.handler?(.command)
-                default:
-                    break
-                }
-                return noErr
-            },
-            1,
-            &eventType,
-            selfPointer,
-            &eventHandlerRef
-        )
-
-        guard installStatus == noErr else {
-            throw HotKeyError.installHandlerFailed(installStatus)
-        }
-    }
-
-    private func registerCarbonHotKey(_ preset: MacHotKeyPreset, id: UInt32) throws {
-        guard let registration = preset.carbonRegistration else {
-            return
-        }
-
-        let hotKeyID = EventHotKeyID(
-            signature: OSType(UInt32(ascii: "VLRA")),
-            id: id
-        )
-        var hotKeyRef: EventHotKeyRef?
-        let registerStatus = RegisterEventHotKey(
-            registration.keyCode,
-            registration.modifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-
-        guard registerStatus == noErr, let hotKeyRef else {
-            unregister()
-            throw HotKeyError.registerFailed(registerStatus)
-        }
-
-        hotKeyRefs.append(hotKeyRef)
-    }
-
-    private func installFunctionKeyEventTap() {
-        functionKeyEventTap = MacFunctionKeyEventTap { [weak self] event in
-            self?.handleModifierEvent(event) ?? false
-        }
-    }
-
-    /// Whether Velora claims the physical Fn key end-to-end. Only true when a
-    /// bare Fn press is actually mapped to something — if the user only wired
-    /// up Fn⇧, a lone Fn tap is left untouched so macOS's own input-source
-    /// switch keeps working exactly as before.
-    private var ownsFunctionKey: Bool {
-        functionMappings[.function] != nil
-    }
-
-    /// - Returns: `true` if the tap should swallow this event (prevent it
-    ///   from reaching the focused app or the system's default Fn handling).
-    private func handleModifierEvent(_ event: CGEvent) -> Bool {
-        let flags = event.flags.intersection([.maskSecondaryFn, .maskShift, .maskAlternate])
-        let functionWasDown = lastModifierFlags.contains(.maskSecondaryFn)
-        let functionIsDown = flags.contains(.maskSecondaryFn)
-        let shiftWasDown = lastModifierFlags.contains(.maskShift)
-        let shiftIsDown = flags.contains(.maskShift)
-        let optionWasDown = lastModifierFlags.contains(.maskAlternate)
-        let optionIsDown = flags.contains(.maskAlternate)
-
-        defer {
-            lastModifierFlags = flags
-        }
-
-        if functionIsDown && !functionWasDown {
-            functionComboTriggered = false
-            if shiftIsDown {
-                pendingFunctionWorkItem?.cancel()
-                fireFunctionPreset(.functionShift)
-            } else if optionIsDown {
-                pendingFunctionWorkItem?.cancel()
-                fireFunctionPreset(.functionOption)
-            } else {
-                scheduleOrFireBareFunction()
-            }
-            return ownsFunctionKey
-        }
-
-        if functionIsDown && shiftIsDown && !shiftWasDown {
-            pendingFunctionWorkItem?.cancel()
-            fireFunctionPreset(.functionShift)
-            return ownsFunctionKey
-        }
-
-        if functionIsDown && optionIsDown && !optionWasDown {
-            pendingFunctionWorkItem?.cancel()
-            fireFunctionPreset(.functionOption)
-            return ownsFunctionKey
-        }
-
-        if !functionIsDown && functionWasDown {
-            functionComboTriggered = false
-            return ownsFunctionKey
-        }
-
-        return false
-    }
-
-    private func scheduleOrFireBareFunction() {
-        guard functionMappings[.function] != nil else {
-            return
-        }
-
-        let hasCombo = functionMappings[.functionShift] != nil || functionMappings[.functionOption] != nil
-        if !hasCombo || prefersImmediateBareFunction?() == true {
-            fireFunctionPreset(.function)
-            return
-        }
-
-        pendingFunctionWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self, !self.functionComboTriggered else {
-                return
-            }
-            self.fireFunctionPreset(.function)
-        }
-        pendingFunctionWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(140), execute: workItem)
-    }
-
-    private func fireFunctionPreset(_ preset: MacHotKeyPreset) {
-        guard !functionComboTriggered,
-              let invocation = functionMappings[preset] else {
-            return
-        }
-
-        functionComboTriggered = true
-        handler?(invocation)
-    }
-}
-
-private extension UInt32 {
-    init(ascii string: String) {
-        self = string.utf8.reduce(0) { partial, byte in
-            (partial << 8) + UInt32(byte)
-        }
-    }
-}
-
-enum MacFloatingPhase {
-    case idle
-    case requestingPermission
-    case listening
-    case transcribing
-    case review
-    case inserted
-    case error
-
-    var color: Color {
-        switch self {
-        case .idle:
-            return .veloraInkSecondary
-        case .requestingPermission, .transcribing, .review:
-            return .veloraAccent
-        case .listening:
-            return .veloraDanger
-        case .inserted:
-            return .veloraSuccess
-        case .error:
-            return .veloraDanger
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .idle:
-            return "waveform"
-        case .requestingPermission:
-            return "mic.badge.plus"
-        case .listening:
-            return "record.circle"
-        case .transcribing:
-            return "waveform.and.magnifyingglass"
-        case .review:
-            return "text.bubble"
-        case .inserted:
-            return "checkmark.circle.fill"
-        case .error:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-}
-
-struct MacFloatingStatus {
-    var phase: MacFloatingPhase
-    var title: String
-    var detail: String
-    var startedAt: Date?
-}
-
-@MainActor
-final class MacFloatingStatusModel: ObservableObject {
-    @Published var status = MacFloatingStatus(
-        phase: .idle,
-        title: MacProductCopy.name,
-        detail: "ready",
-        startedAt: nil
-    )
-    @Published var isVisible = false
-    @Published var levelHistory: [Float] = MacFloatingStatusModel.quietLevels
-
-    static var quietLevels: [Float] {
-        Array(repeating: 0, count: MacVoiceWaveform.barCount)
-    }
-
-    func pushLevel(_ level: Float) {
-        var next = levelHistory
-        next.removeFirst()
-        next.append(min(max(level, 0), 1))
-        levelHistory = next
-    }
-
-    func resetLevels() {
-        levelHistory = Self.quietLevels
-    }
-}
-
-/// Quiet HUD in the spirit of Typeless: a small bottom-center capsule that
-/// appears only while Velora is doing something, never steals clicks, and
-/// animates in/out instead of popping.
-@MainActor
-final class MacFloatingStatusPanelController {
-    private let model = MacFloatingStatusModel()
-    private lazy var panel: NSPanel = makePanel()
-    private var hideTask: Task<Void, Never>?
-    private var presentationID: UInt64 = 0
-
-    func show(_ status: MacFloatingStatus) {
-        presentationID &+= 1
-        hideTask?.cancel()
-        model.status = status
-        if status.phase != .listening {
-            model.resetLevels()
-        }
-        positionPanel()
-        panel.orderFrontRegardless()
-        model.isVisible = true
-
-        // Nothing on this HUD is interactive, so terminal states must
-        // self-clear — a persistent toast would squat on the screen forever.
-        // Callers may still schedule a shorter hide after this returns.
-        switch status.phase {
-        case .error:
-            hide(after: 6.0)
-        case .review:
-            hide(after: 5.0)
-        case .inserted:
-            // Success is always transient. Keeping the policy here prevents a
-            // new caller from accidentally creating a permanent click-through
-            // window by forgetting to schedule its own hide.
-            hide(after: 1.2)
-        case .idle, .requestingPermission, .listening, .transcribing:
-            break
-        }
-    }
-
-    func updateAudioLevel(_ level: Float) {
-        model.pushLevel(level)
-    }
-
-    func hide(after delay: TimeInterval) {
-        let expectedPresentationID = presentationID
-        hideTask?.cancel()
-        hideTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
-            } catch {
-                return
-            }
-            guard let self,
-                  !Task.isCancelled,
-                  self.presentationID == expectedPresentationID else {
-                return
-            }
-            // Native window visibility is the source of truth. Do not wait for
-            // a SwiftUI exit transaction: when the target app is switching tabs
-            // or Spaces its backing surface can otherwise remain composited
-            // until the next redraw even though `isVisible` is already false.
-            self.panel.orderOut(nil)
-            self.model.isVisible = false
-            self.hideTask = nil
-        }
-    }
-
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 96),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        // Shadow is drawn by the capsule itself; a window shadow would show
-        // the full transparent canvas rectangle.
-        panel.hasShadow = false
-        // Display-only HUD: it must never intercept clicks meant for the app under it.
-        panel.ignoresMouseEvents = true
-        panel.contentView = NSHostingView(rootView: MacFloatingStatusView(model: model))
-        return panel
-    }
-
-    private func positionPanel() {
-        guard let screen = NSScreen.main else {
-            return
-        }
-
-        let frame = screen.visibleFrame
-        let size = panel.frame.size
-        let origin = NSPoint(
-            x: frame.midX - size.width / 2,
-            y: frame.minY + 40
-        )
-        panel.setFrameOrigin(origin)
-    }
-}
-
-struct MacFloatingStatusView: View {
-    @ObservedObject var model: MacFloatingStatusModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            if model.isVisible {
-                pill
-                    .transition(pillTransition)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 12)
-        .animation(
-            reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.8),
-            value: model.isVisible
-        )
-        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: model.status.phase)
-        .allowsHitTesting(false)
-    }
-
-    private var pillTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        return .scale(scale: 0.9, anchor: .bottom)
-            .combined(with: .opacity)
-            .combined(with: .offset(y: 10))
-    }
-
-    private var pill: some View {
-        content
-            .padding(.horizontal, 16)
-            .frame(height: 38)
-            .frame(minWidth: 128)
-            .background(.ultraThinMaterial, in: Capsule(style: .continuous))
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        Color.veloraBorder.opacity(colorScheme == .dark ? 0.4 : 0.7),
-                        lineWidth: 0.5
-                    )
-            )
-            .veloraShadow(.low)
-            .fixedSize()
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch model.status.phase {
-        case .listening:
-            listening
-        case .requestingPermission, .transcribing:
-            processing
-        case .inserted:
-            inserted
-        case .review, .error, .idle:
-            message
-        }
-    }
-
-    private var listening: some View {
-        HStack(spacing: 11) {
-            MacPulsingDot(reduceMotion: reduceMotion)
-            MacVoiceWaveform(
-                levels: model.levelHistory,
-                tint: .veloraInkPrimary,
-                reduceMotion: reduceMotion
-            )
-            if let startedAt = model.status.startedAt {
-                MacElapsedTimeText(startedAt: startedAt)
-            }
-        }
-        .accessibilityLabel("正在录音")
-    }
-
-    private var processing: some View {
-        HStack(spacing: 9) {
-            MacThinkingDots()
-            Text(model.status.title)
-                .font(VeloraFont.body(12, weight: .medium))
-                .foregroundStyle(Color.veloraInkSecondary)
-                .lineLimit(1)
-        }
-        .accessibilityLabel("正在处理")
-    }
-
-    private var inserted: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.veloraSuccess)
-                .accessibilityHidden(true)
-            Text("已上屏")
-                .font(VeloraFont.body(12, weight: .semibold))
-                .foregroundStyle(Color.veloraInkPrimary)
-            if !model.status.detail.isEmpty {
-                Text(model.status.detail)
-                    .font(VeloraFont.mono(11))
-                    .foregroundStyle(Color.veloraInkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 260)
-            }
-        }
-    }
-
-    private var message: some View {
-        HStack(spacing: 8) {
-            Image(systemName: model.status.phase.symbolName)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(model.status.phase.color)
-                .accessibilityHidden(true)
-            Text(model.status.title)
-                .font(VeloraFont.body(12, weight: .semibold))
-                .foregroundStyle(Color.veloraInkPrimary)
-                .lineLimit(1)
-            if !model.status.detail.isEmpty {
-                Text(model.status.detail)
-                    .font(VeloraFont.caption(11))
-                    .foregroundStyle(Color.veloraInkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 300)
-            }
-        }
-    }
-}
-
-/// Scrolling live waveform: each incoming level pushes the bars one slot to
-/// the left, voice-memo style, instead of a synthetic sine wobble.
-struct MacVoiceWaveform: View {
-    static let barCount = 26
-
-    var levels: [Float]
-    var tint: Color
-    var reduceMotion: Bool
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 2.5) {
-            ForEach(levels.indices, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(tint.opacity(0.35 + Double(levels[index]) * 0.6))
-                    .frame(width: 2.5, height: barHeight(levels[index]))
-            }
-        }
-        .frame(height: 22)
-        .animation(reduceMotion ? nil : .linear(duration: 0.06), value: levels)
-        .accessibilityLabel("录音音量")
-    }
-
-    private func barHeight(_ level: Float) -> CGFloat {
-        2.5 + CGFloat(pow(Double(level), 0.8)) * 17.5
-    }
-}
-
-struct MacPulsingDot: View {
-    var reduceMotion: Bool
-    @State private var dimmed = false
-
-    var body: some View {
-        Circle()
-            .fill(Color.veloraDanger)
-            .frame(width: 7, height: 7)
-            .opacity(dimmed ? 0.45 : 1)
-            .accessibilityHidden(true)
-            .onAppear {
-                guard !reduceMotion else {
-                    return
-                }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                    dimmed = true
-                }
-            }
-    }
-}
-
-struct MacThinkingDots: View {
-    @State private var animating = false
-
-    var body: some View {
-        HStack(spacing: 3.5) {
-            ForEach(0..<3, id: \.self) { index in
-                Circle()
-                    .fill(Color.veloraInkSecondary)
-                    .frame(width: 4.5, height: 4.5)
-                    .scaleEffect(animating ? 1 : 0.55)
-                    .opacity(animating ? 1 : 0.4)
-                    .animation(
-                        .easeInOut(duration: 0.55)
-                            .repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.16),
-                        value: animating
-                    )
-            }
-        }
-        .accessibilityHidden(true)
-        .onAppear {
-            animating = true
-        }
-    }
-}
-
-struct MacElapsedTimeText: View {
-    var startedAt: Date
-
-    var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1)) { context in
-            Text(Self.formattedElapsed(from: startedAt, to: context.date))
-                .font(VeloraFont.mono(11, weight: .medium))
-                .foregroundStyle(Color.veloraInkSecondary)
-                .monospacedDigit()
-        }
-        .accessibilityLabel("录音时长")
-    }
-
-    private static func formattedElapsed(from start: Date, to end: Date) -> String {
-        let elapsed = max(0, Int(end.timeIntervalSince(start)))
-        return String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
-    }
-}

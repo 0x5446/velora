@@ -24,7 +24,16 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         public var maxDraftTokens = 127
         public var baseDraftTokens = 15
         public var enablePromptLookup = true
-        public var gpuCacheLimitBytes = 2 << 30
+        public var gpuCacheLimitBytes = MLXDraftPolisher.Configuration.recommendedGPUCacheLimitBytes
+
+        /// Scales the MLX GPU buffer cache limit to the Mac's unified memory so
+        /// 16 GB Macs do not over-retain freed buffers during model switches.
+        public static var recommendedGPUCacheLimitBytes: Int {
+            let physicalGB = ProcessInfo.processInfo.physicalMemory / (1 << 30)
+            if physicalGB <= 16 { return 512 << 20 }
+            if physicalGB <= 24 { return 1 << 30 }
+            return 2 << 30
+        }
 
         public init(modelDirectory: URL, systemPrompt: String) {
             self.modelDirectory = modelDirectory
@@ -67,7 +76,13 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
 
     public init(configuration: Configuration) {
         self.configuration = configuration
-        MLX.GPU.set(cacheLimit: configuration.gpuCacheLimitBytes)
+        MLX.Memory.cacheLimit = configuration.gpuCacheLimitBytes
+    }
+
+    /// Releases cached Metal buffers back to macOS (e.g. before hot-swapping
+    /// between 4B and 1.7B polish models).
+    public static func clearGPUCache() {
+        MLX.Memory.clearCache()
     }
 
     /// Loads the model and runs one short regeneration, which compiles the
@@ -87,6 +102,17 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
 
     /// Step 2 of two-step translate (v6 model): translates polished source text.
     public func translate(text: String, sourceLanguage: String, targetLanguage: String) async throws -> PolishResult {
+        try await translateStream(text: text, sourceLanguage: sourceLanguage, targetLanguage: targetLanguage, onPartial: nil)
+    }
+
+    /// Streaming Step 2 translate: invokes `onPartial` with decoded cumulative text
+    /// as tokens arrive so the review card updates live from the first token.
+    public func translateStream(
+        text: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+        onPartial: (@Sendable (String) -> Void)?
+    ) async throws -> PolishResult {
         guard configuration.format == .v6 else {
             throw PipelineError.unsupportedMode("v6_model_required_for_mlx_translate")
         }
@@ -98,7 +124,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 targetLanguage: targetLanguage
             ),
             draft: [],
-            usePromptLookup: false
+            usePromptLookup: false,
+            onPartial: onPartial
         )
     }
 
@@ -137,7 +164,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         systemPrompt: String,
         userMessage: String,
         draft: [Int],
-        usePromptLookup: Bool
+        usePromptLookup: Bool,
+        onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PolishResult {
         let container = try await loadedContainer()
         try Task.checkCancellation()
@@ -148,7 +176,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             usePromptLookup: usePromptLookup,
             maxTokens: configuration.maxTokens,
             maxDraftTokens: configuration.maxDraftTokens,
-            baseDraftTokens: configuration.baseDraftTokens
+            baseDraftTokens: configuration.baseDraftTokens,
+            onPartial: onPartial
         )
         let state = decodeState
         return try await container.perform { context in
@@ -164,6 +193,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         var maxTokens: Int
         var maxDraftTokens: Int
         var baseDraftTokens: Int
+        var onPartial: (@Sendable (String) -> Void)?
     }
 
     /// The resident cache and the prompt it holds. Only touched inside
@@ -233,10 +263,19 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         var stats = PolishStats(promptTokens: prompt.count, reusedPrefixTokens: keep, draftTokens: request.draft.count)
         func elapsedMS() -> Double { Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6 }
         func drain<I: TokenIteratorProtocol>(_ iterator: inout I) throws {
+            var lastEmittedCount = 0
             while let token = iterator.next() {
                 if stats.firstTokenMS == 0 { stats.firstTokenMS = elapsedMS() }
                 if eos.contains(token) { break }
                 output.append(token)
+                if let onPartial = request.onPartial,
+                   output.count == 1 || output.count - lastEmittedCount >= 2 {
+                    let partial = PolishOutputCleanup.clean(tokenizer.decode(tokenIds: output))
+                    if !partial.isEmpty {
+                        onPartial(partial)
+                        lastEmittedCount = output.count
+                    }
+                }
                 try Task.checkCancellation()
             }
         }

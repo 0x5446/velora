@@ -64,7 +64,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     /// Hot-swaps the MLX polish model to match `MacSpeculativePolishSettings.modelProfile`
-    /// without restarting the app or reloading X-ASR.
+    /// without restarting the app or reloading X-ASR. Releases the old model's
+    /// weights and GPU cache first so 4B + 1.7B never sit resident simultaneously.
     func reloadForCurrentProfile() {
         let targetProfile = MacSpeculativePolishSettings.modelProfile
         lock.lock()
@@ -74,16 +75,21 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         }
         loadTask?.cancel()
         loadTask = nil
-        startLoadLocked(profile: targetProfile)
+        polisher = nil
+        loadedProfile = nil
+        startLoadLocked(profile: targetProfile, clearCacheFirst: true)
         lock.unlock()
     }
 
-    private func startLoadLocked(profile targetProfile: SpeculativePolishProfile) {
+    private func startLoadLocked(profile targetProfile: SpeculativePolishProfile, clearCacheFirst: Bool = false) {
         isReloading = true
         postDidChange()
         let existingRecognizer = recognizer
         loadTask = Task.detached(priority: .utility) { [self] in
             do {
+                if clearCacheFirst {
+                    MLXDraftPolisher.clearGPUCache()
+                }
                 guard let asrConfiguration = XASRRecognizer.Configuration.resolvedDefault(),
                       let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(profile: targetProfile) else {
                     await MacLearningDebugLog.log("speculative: models missing for profile=\(targetProfile.rawValue), legacy path stays active")
@@ -162,27 +168,51 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     /// A new dictation / two-step-translate session, or nil while the engines are not ready.
-    func makeSession() -> MacSpeculativeSession? {
+    func makeSession(
+        hotwords: [String] = [],
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) -> MacSpeculativeSession? {
         let engines = lock.withLock { (recognizer, polisher) }
         guard let recognizer = engines.0, let polisher = engines.1 else { return nil }
-        return MacSpeculativeSession(recognizer: recognizer, polisher: polisher)
+        return MacSpeculativeSession(
+            recognizer: recognizer,
+            polisher: polisher,
+            hotwords: hotwords,
+            onPartial: onPartial
+        )
     }
 
     /// A new command-mode session (streaming X-ASR while speaking, then v6 command call on release).
-    func makeCommandSession(selection: String) -> MacCommandSession? {
+    func makeCommandSession(
+        selection: String,
+        hotwords: [String] = [],
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) -> MacCommandSession? {
         let engines = lock.withLock { (recognizer, polisher) }
         guard let recognizer = engines.0, let polisher = engines.1, polisher.supportsV6Modes else { return nil }
-        return MacCommandSession(recognizer: recognizer, polisher: polisher, selection: selection)
+        return MacCommandSession(
+            recognizer: recognizer,
+            polisher: polisher,
+            selection: selection,
+            hotwords: hotwords,
+            onPartial: onPartial
+        )
     }
 
-    /// Step-2 translation on the loaded v6 MLX model. Returns nil when not ready or not v6.
-    func translate(text: String, sourceLanguage: String, targetLanguage: String) async throws -> PolishResult? {
+    /// Step-2 translation on the loaded v6 MLX model (supports live streaming). Returns nil when not ready or not v6.
+    func translate(
+        text: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) async throws -> PolishResult? {
         let polisher = lock.withLock { self.polisher }
         guard let polisher, polisher.supportsV6Modes else { return nil }
-        return try await polisher.translate(
+        return try await polisher.translateStream(
             text: text,
             sourceLanguage: sourceLanguage,
-            targetLanguage: targetLanguage
+            targetLanguage: targetLanguage,
+            onPartial: onPartial
         )
     }
 }
@@ -200,15 +230,32 @@ final class MacCommandSession: @unchecked Sendable {
 
     private let recognizer: XASRRecognizer
     private let polisher: MLXDraftPolisher
+    private let feeder: Task<Void, Never>
     let selection: String
     private let lock = NSLock()
     private var released: (at: Date, transcript: Task<String, Never>)?
 
-    init(recognizer: XASRRecognizer, polisher: MLXDraftPolisher, selection: String) {
+    init(
+        recognizer: XASRRecognizer,
+        polisher: MLXDraftPolisher,
+        selection: String,
+        hotwords: [String] = [],
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) {
         self.recognizer = recognizer
         self.polisher = polisher
         self.selection = selection
-        _ = recognizer.start(sampleRate: 16_000)
+        let events = recognizer.start(sampleRate: 16_000, hotwords: hotwords)
+        feeder = Task {
+            for await event in events {
+                switch event {
+                case .partial(let text), .confirmed(let text):
+                    onPartial?(text)
+                case .endpoint(_, let text):
+                    onPartial?(text)
+                }
+            }
+        }
     }
 
     func accept(_ samples: [Float]) {
@@ -262,6 +309,7 @@ final class MacCommandSession: @unchecked Sendable {
     }
 
     func cancel() {
+        feeder.cancel()
         // Recognizer utterance is abandoned by the next start(), matching MacSpeculativeSession.
     }
 }
@@ -286,14 +334,27 @@ final class MacSpeculativeSession: @unchecked Sendable {
     private let lock = NSLock()
     private var released: (at: Date, transcript: Task<String, Never>)?
 
-    init(recognizer: XASRRecognizer, polisher: any DraftPolisher) {
+    init(
+        recognizer: XASRRecognizer,
+        polisher: any DraftPolisher,
+        hotwords: [String] = [],
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) {
         self.recognizer = recognizer
         let composer = RollingComposer(polisher: polisher)
         self.composer = composer
-        let events = recognizer.start(sampleRate: 16_000)
+        let events = recognizer.start(sampleRate: 16_000, hotwords: hotwords)
         feeder = Task {
             for await event in events {
-                if case .endpoint(_, let text) = event { await composer.onEndpoint(text) }
+                switch event {
+                case .partial(let text):
+                    onPartial?(text)
+                case .confirmed(let text):
+                    onPartial?(text)
+                case .endpoint(_, let text):
+                    onPartial?(text)
+                    await composer.onEndpoint(text)
+                }
             }
         }
     }
@@ -365,6 +426,7 @@ final class MacSpeculativeSession: @unchecked Sendable {
     /// left open on purpose — the next session's `start` abandons it, whereas
     /// a late `finish()` here could end that next session instead.
     func cancel() {
+        feeder.cancel()
         let composer = composer
         Task { await composer.cancel() }
     }

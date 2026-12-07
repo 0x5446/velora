@@ -8,6 +8,73 @@ enum MacHotKeyInvocation {
     case command
 }
 
+enum MacHotKeyEvent {
+    case press(MacHotKeyInvocation)
+    case release(MacHotKeyInvocation, heldDuration: TimeInterval)
+}
+
+enum MacHotKeyTriggerStyle: String, CaseIterable, Identifiable {
+    case hybrid
+    case toggle
+    case hold
+
+    static let defaultsKey = "velora.mac.hotkey.triggerStyle"
+    static let holdThresholdSeconds: TimeInterval = 0.35
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .hybrid:
+            return "智能混合（长按松手上屏 · 轻点免提）"
+        case .toggle:
+            return "轻点开关（按一下开 · 再按停）"
+        case .hold:
+            return "仅按住说话（松手即上屏）"
+        }
+    }
+
+    static var current: MacHotKeyTriggerStyle {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let style = MacHotKeyTriggerStyle(rawValue: raw) else {
+            return .hybrid
+        }
+        return style
+    }
+}
+
+enum MacSoundFeedbackSettings {
+    static let enabledKey = "velora.mac.soundFeedback.enabled"
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+}
+
+enum MacHUDTranscriptSettings {
+    static let enabledKey = "velora.mac.hud.liveTranscript"
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+}
+
+@MainActor
+enum MacSoundCue {
+    private static func play(_ name: String, volume: Float) {
+        guard MacSoundFeedbackSettings.isEnabled,
+              let sound = NSSound(named: NSSound.Name(name)) else {
+            return
+        }
+        sound.stop()
+        sound.volume = volume
+        sound.play()
+    }
+
+    static func startRecording() { play("Tink", volume: 0.20) }
+    static func stopRecording() { play("Pop", volume: 0.22) }
+    static func inserted() { play("Glass", volume: 0.14) }
+    static func cancelled() { play("Funk", volume: 0.14) }
+}
+
 enum MacHotKeyPreset: String, CaseIterable, Identifiable {
     case function
     case functionShift

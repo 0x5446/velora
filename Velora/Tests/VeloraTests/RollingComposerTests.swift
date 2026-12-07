@@ -307,6 +307,43 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     #expect(result.warnings.isEmpty)
 }
 
+@Test func screenTermExtractorPrioritizesGlossaryAndTechIdentifiers() {
+    let glossary = [
+        HotwordCandidate(term: "the letter", replacement: "Velora", score: 5, reasons: []),
+        HotwordCandidate(term: "gymna", replacement: "Gemini", score: 5, reasons: []),
+    ]
+    let terms = ScreenTermExtractor.extract(
+        windowTitle: "Xcode — MacSystemInputController.swift — Velora",
+        nearbyText: "Upgrade to Google AI Pro with sherpa-onnx and Clawdbot in iTerm2",
+        glossary: glossary,
+        limit: 15
+    )
+    #expect(terms.prefix(2) == ["Velora", "Gemini"])
+    #expect(terms.contains("MacSystemInputController.swift") || terms.contains("MacSystemInputController"))
+    #expect(terms.contains("sherpa-onnx"))
+    #expect(terms.contains("Clawdbot"))
+    #expect(!terms.contains("the"))
+    #expect(!terms.contains("with"))
+}
+
+@Test func hotwordsBufferFormatsRawPlainTextAndDeduplicates() {
+    let buf = ScreenTermExtractor.formatHotwordsBuffer(
+        phrases: ["  Gemini ", "Velora", "Gemini", "Google AI Pro\n", "foo:bar", "", "机器学习"],
+        maxPhrases: 5
+    )
+    let lines = buf.split(separator: "\n").map(String.init)
+    #expect(lines == ["Gemini", "Velora", "Google AI Pro", "foo bar", "机器学习"])
+    #expect(!buf.contains("▁"))
+}
+
+@Test func streamingTranscriptPreviewCombinesConfirmedAndPartialTail() {
+    var transcript = StreamingTranscript()
+    #expect(transcript.preview(with: "hello") == "hello")
+    _ = transcript.endpoint("hello")
+    #expect(transcript.preview(with: "world") == "hello world")
+    #expect(transcript.preview(with: "  ") == "hello")
+}
+
 @Test func polishProfileResolvesDedicatedDirectoryAndFallsBack() throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("velora-profile-test-\(UUID().uuidString)")
