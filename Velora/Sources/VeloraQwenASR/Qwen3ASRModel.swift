@@ -5,6 +5,7 @@ import MLX
 import MLXLMCommon
 import MLXNN
 import Tokenizers
+import Velora
 
 // MARK: - Configuration
 
@@ -312,6 +313,67 @@ public struct Qwen3ASRResult: Sendable {
     public let prefillMS: Double
     public let decodeMS: Double
     public let totalMS: Double
+    public let audioSeconds: Double
+    public let effectiveMaxTokens: Int
+    public let stoppedByRepetition: Bool
+    public let gateWaitMS: Int
+
+    public init(
+        language: String?,
+        text: String,
+        rawText: String,
+        generatedTokens: [Int],
+        promptTokens: Int,
+        audioTokens: Int,
+        melFrames: Int,
+        melMS: Double,
+        encodeMS: Double,
+        prefillMS: Double,
+        decodeMS: Double,
+        totalMS: Double,
+        audioSeconds: Double = 0,
+        effectiveMaxTokens: Int = 0,
+        stoppedByRepetition: Bool = false,
+        gateWaitMS: Int = 0
+    ) {
+        self.language = language
+        self.text = text
+        self.rawText = rawText
+        self.generatedTokens = generatedTokens
+        self.promptTokens = promptTokens
+        self.audioTokens = audioTokens
+        self.melFrames = melFrames
+        self.melMS = melMS
+        self.encodeMS = encodeMS
+        self.prefillMS = prefillMS
+        self.decodeMS = decodeMS
+        self.totalMS = totalMS
+        self.audioSeconds = audioSeconds
+        self.effectiveMaxTokens = effectiveMaxTokens
+        self.stoppedByRepetition = stoppedByRepetition
+        self.gateWaitMS = gateWaitMS
+    }
+
+    public func withGateWaitMS(_ waitMS: Int) -> Qwen3ASRResult {
+        Qwen3ASRResult(
+            language: language,
+            text: text,
+            rawText: rawText,
+            generatedTokens: generatedTokens,
+            promptTokens: promptTokens,
+            audioTokens: audioTokens,
+            melFrames: melFrames,
+            melMS: melMS,
+            encodeMS: encodeMS,
+            prefillMS: prefillMS,
+            decodeMS: decodeMS,
+            totalMS: totalMS,
+            audioSeconds: audioSeconds,
+            effectiveMaxTokens: effectiveMaxTokens,
+            stoppedByRepetition: stoppedByRepetition,
+            gateWaitMS: waitMS
+        )
+    }
 }
 
 public enum Qwen3ASRError: LocalizedError {
@@ -639,10 +701,16 @@ public final class Qwen3ASRModel: Module, BaseLanguageModel, @unchecked Sendable
         let tStart = DispatchTime.now().uptimeNanoseconds
 
         var samples = waveform
+        let audioSeconds = Double(waveform.count) / 16_000.0
         // Match split_audio_into_chunks(min_chunk_duration=1.0) padding for sub-1s clips.
         if samples.count < 16_000 {
             samples.append(contentsOf: repeatElement(Float(0.0), count: 16_000 - samples.count))
         }
+        let tokenLimit = ASRDecodeGuard.effectiveMaxTokens(
+            audioSampleCount: samples.count,
+            sampleRate: 16_000,
+            configuredMaxTokens: maxTokens
+        )
 
         let effectiveSystemPrompt = Self.buildHotwordSystemPrompt(
             base: systemPrompt,
@@ -691,11 +759,12 @@ public final class Qwen3ASRModel: Module, BaseLanguageModel, @unchecked Sendable
         eval(currentTokenArr)
         let prefillMS = Double(DispatchTime.now().uptimeNanoseconds - tPrefill0) / 1e6
 
-        // 5. Greedy autoregressive decode loop with asyncEval overlap
+        // 5. Greedy autoregressive decode loop with asyncEval overlap + repetition guard
         let tDecode0 = DispatchTime.now().uptimeNanoseconds
         var generatedTokens: [Int] = []
+        var stoppedByRepetition = false
         var step = 0
-        while step < maxTokens {
+        while step < tokenLimit {
             let nextEmbed = model.embedTokens(currentTokenArr.reshaped(1, 1))
             let nextHidden = model(inputsEmbeds: nextEmbed, cache: cache)
             let nextLogits = projectLastLogits(nextHidden)[0, -1, 0...]
@@ -707,6 +776,13 @@ public final class Qwen3ASRModel: Module, BaseLanguageModel, @unchecked Sendable
                 break
             }
             generatedTokens.append(tokenId)
+            if let trimCount = ASRDecodeGuard.repetitionTrimCount(in: generatedTokens) {
+                if trimCount > 0 && trimCount <= generatedTokens.count {
+                    generatedTokens.removeLast(trimCount)
+                }
+                stoppedByRepetition = true
+                break
+            }
             currentTokenArr = nextTokenArr
             step += 1
         }
@@ -733,7 +809,11 @@ public final class Qwen3ASRModel: Module, BaseLanguageModel, @unchecked Sendable
             encodeMS: encodeMS,
             prefillMS: prefillMS,
             decodeMS: decodeMS,
-            totalMS: totalMS
+            totalMS: totalMS,
+            audioSeconds: audioSeconds,
+            effectiveMaxTokens: tokenLimit,
+            stoppedByRepetition: stoppedByRepetition,
+            gateWaitMS: 0
         )
     }
 

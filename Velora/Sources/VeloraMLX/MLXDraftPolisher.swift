@@ -27,12 +27,11 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         public var gpuCacheLimitBytes = MLXDraftPolisher.Configuration.recommendedGPUCacheLimitBytes
 
         /// Scales the MLX GPU buffer cache limit to the Mac's unified memory so
-        /// 16 GB Macs do not over-retain freed buffers during model switches.
+        /// 16–24 GB Macs do not over-retain freed buffers and trigger swap-out.
         public static var recommendedGPUCacheLimitBytes: Int {
             let physicalGB = ProcessInfo.processInfo.physicalMemory / (1 << 30)
-            if physicalGB <= 16 { return 512 << 20 }
-            if physicalGB <= 24 { return 1 << 30 }
-            return 2 << 30
+            if physicalGB <= 24 { return 512 << 20 }
+            return 1 << 30
         }
 
         public init(modelDirectory: URL, systemPrompt: String) {
@@ -95,7 +94,35 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
     /// Loads the model and runs one short regeneration, which compiles the
     /// kernels and leaves the system prompt prefilled in the cache.
     public func prewarm() async throws {
-        _ = try await polish(transcript: "你好", draft: nil)
+        _ = try await MLXExecutionGate.$currentPriority.withValue(.background) {
+            try await polish(transcript: "你好", draft: nil)
+        }
+    }
+
+    /// Lightweight 1-token forward touch run on recording start after long idle
+    /// to page compressed/swapped Metal weight buffers back from SSD while the
+    /// user is still speaking, without disturbing any resident KV `DecodeState`.
+    public func wakeTouch() async throws -> Int {
+        let existingTask = lock.withLock { loadTask }
+        guard let existingTask else { return 0 }
+        let container = try await existingTask.value
+        let t0 = ContinuousClock.now
+        try await MLXExecutionGate.shared.withExclusiveAccess(priority: .background) {
+            try await container.perform { context in
+                let parameters = GenerateParameters(maxTokens: 1, temperature: 0)
+                let scratchCache = try context.model.newCache(parameters: parameters)
+                let input = LMInput(tokens: MLXArray([Int32(1)]))
+                var iterator = try TokenIterator(
+                    input: input,
+                    model: context.model,
+                    cache: scratchCache,
+                    parameters: parameters
+                )
+                _ = iterator.next()
+            }
+        }
+        let d = t0.duration(to: ContinuousClock.now)
+        return max(0, Int(d.components.seconds * 1_000 + d.components.attoseconds / 1_000_000_000_000_000))
     }
 
     /// Returns a lightweight `DraftPolisher` handle that shares the exact same
@@ -164,6 +191,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             ),
             draft: [],
             usePromptLookup: false,
+            priority: .interactive,
             onPartial: onPartial
         )
     }
@@ -186,7 +214,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 language: language
             ),
             draft: [],
-            usePromptLookup: configuration.enablePromptLookup && hasSelection
+            usePromptLookup: configuration.enablePromptLookup && hasSelection,
+            priority: .interactive
         )
         let parsed = CommandOutputParser.parse(
             raw.text,
@@ -208,6 +237,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         draft: [Int],
         usePromptLookup: Bool,
         state: DecodeState? = nil,
+        priority: MLXExecutionGate.Priority? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PolishResult {
         let container = try await loadedContainer()
@@ -223,7 +253,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             onPartial: onPartial
         )
         let activeState = state ?? decodeState
-        return try await MLXExecutionGate.shared.withExclusiveAccess {
+        return try await MLXExecutionGate.shared.withExclusiveAccess(priority: priority) {
             try await container.perform { context in
                 try Self.generate(request, context: context, state: activeState)
             }

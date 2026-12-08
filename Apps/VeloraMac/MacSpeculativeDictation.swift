@@ -111,6 +111,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     private var loadedProfile: SpeculativePolishProfile?
     private var isReloading = false
     private var isLoadingQwen = false
+    private var lastMLXActivityAt: Date = Date()
+    private var idleCacheTrimTask: Task<Void, Never>?
+    private var wakeTask: Task<Void, Never>?
 
     static var assetsAvailable: Bool {
         XASRRecognizer.Configuration.resolvedDefault() != nil
@@ -218,7 +221,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                     self.loadedProfile = targetProfile
                     self.loadTask = nil
                     self.isReloading = false
+                    self.lastMLXActivityAt = Date()
                 }
+                scheduleIdleCacheTrim()
                 postDidChange()
                 prewarmQwenASRIfNeeded()
             } catch is CancellationError {
@@ -264,7 +269,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                     }
                     self.qwenLoadTask = nil
                     self.isLoadingQwen = false
+                    self.lastMLXActivityAt = Date()
                 }
+                scheduleIdleCacheTrim()
                 postDidChange()
             } catch is CancellationError {
                 lock.withLock {
@@ -287,6 +294,75 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         Task { @MainActor in
             NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         }
+    }
+
+    /// Marks recent MLX GPU usage and schedules a deferred GPU scratch-buffer
+    /// trim (~20s after inactivity) to shrink idle memory footprint (~1 GB
+    /// saved) without evicting model weights or resident KV prefix caches.
+    func recordMLXActivity() {
+        lock.withLock {
+            lastMLXActivityAt = Date()
+        }
+        scheduleIdleCacheTrim()
+    }
+
+    private func scheduleIdleCacheTrim(delaySeconds: UInt64 = 20) {
+        let task = Task.detached(priority: .utility) {
+            do {
+                try await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            try? await MLXExecutionGate.shared.withExclusiveAccess(priority: .background) {
+                MLXDraftPolisher.clearGPUCache()
+            }
+        }
+        lock.withLock {
+            idleCacheTrimTask?.cancel()
+            idleCacheTrimTask = task
+        }
+    }
+
+    /// Triggered on Fn-press (recording start). When MLX has been idle long
+    /// enough that macOS may have compressed/swapped Metal weight buffers to
+    /// SSD, runs minimal 1-token background touches immediately so page-in
+    /// overlaps with the user's speaking time instead of stalling key release.
+    func wakeIfIdle(thresholdSeconds: TimeInterval = 180) {
+        let snapshot: (idleSeconds: TimeInterval, qwen: Qwen3ASRTranscriber?, polisher: MLXDraftPolisher?)? = lock.withLock {
+            idleCacheTrimTask?.cancel()
+            idleCacheTrimTask = nil
+            let idle = Date().timeIntervalSince(lastMLXActivityAt)
+            guard idle >= thresholdSeconds, wakeTask == nil else { return nil }
+            let needsQwen = MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR
+            return (idle, needsQwen ? qwenASR : nil, polisher)
+        }
+        guard let snapshot, snapshot.qwen != nil || snapshot.polisher != nil else { return }
+
+        let task = Task.detached(priority: .userInitiated) { [self] in
+            defer {
+                lock.withLock {
+                    wakeTask = nil
+                    lastMLXActivityAt = Date()
+                }
+            }
+            let qwenMS: Int
+            if let qwen = snapshot.qwen {
+                qwenMS = (try? await qwen.wakeTouch()) ?? -1
+            } else {
+                qwenMS = 0
+            }
+            let polishMS: Int
+            if let polisher = snapshot.polisher {
+                polishMS = (try? await polisher.wakeTouch()) ?? -1
+            } else {
+                polishMS = 0
+            }
+            await MacLearningDebugLog.log(
+                "mlx_wake: idle=\(Int(snapshot.idleSeconds))s qwen=\(qwenMS)ms polish=\(polishMS)ms"
+            )
+        }
+        lock.withLock { wakeTask = task }
     }
 
     var isLoadingModel: Bool {
@@ -338,8 +414,11 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         guard let xasr = engines.0, let polisher = engines.2 else { return nil }
         let mode = MacSpeculativePolishSettings.asrArchitectureMode
         if mode != .xasr, let qwen = engines.1 {
-            let chunked = ChunkedQwenASRRecognizer(transcriber: qwen)
-            return MacSpeculativeSession(
+            let chunked = ChunkedQwenASRRecognizer(
+                transcriber: qwen,
+                onChunkTelemetry: Self.logChunkTelemetry
+            )
+            let session = MacSpeculativeSession(
                 engineLabel: "qwen3_chunked",
                 startStream: { chunked.start(sampleRate: 16_000, hotwords: hotwords) },
                 acceptSamples: { chunked.accept(samples: $0) },
@@ -349,6 +428,10 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 context: context,
                 onPartial: onPartial
             )
+            chunked.setOnTailPending { [weak session] in
+                session?.cancelInFlightDraft()
+            }
+            return session
         }
         return MacSpeculativeSession(
             engineLabel: "xasr",
@@ -402,7 +485,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         let engines = lock.withLock { (recognizer, qwenASR, polisher) }
         guard let xasr = engines.0, let polisher = engines.2, polisher.supportsV6Modes else { return nil }
         let mode = MacSpeculativePolishSettings.asrArchitectureMode
-        let chunked = (mode != .xasr ? engines.1.map { ChunkedQwenASRRecognizer(transcriber: $0) } : nil)
+        let chunked = (mode != .xasr ? engines.1.map {
+            ChunkedQwenASRRecognizer(transcriber: $0, onChunkTelemetry: Self.logChunkTelemetry)
+        } : nil)
         return MacCommandSession(
             xasr: xasr,
             chunkedQwen: chunked,
@@ -411,6 +496,15 @@ final class MacSpeculativeEngines: @unchecked Sendable {
             hotwords: hotwords,
             onPartial: onPartial
         )
+    }
+
+    static let logChunkTelemetry: @Sendable (ChunkedQwenASRRecognizer.ChunkTelemetry) -> Void = { telemetry in
+        guard telemetry.wallMS >= 500 || telemetry.gateWaitMS >= 100 || telemetry.stoppedByRepetition else {
+            return
+        }
+        Task {
+            await MacLearningDebugLog.log(telemetry.summaryLine)
+        }
     }
 
     /// Step-2 translation on the loaded v6/v7 MLX model (supports live streaming).
@@ -423,6 +517,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     ) async throws -> PolishResult? {
         let polisher = lock.withLock { self.polisher }
         guard let polisher, polisher.supportsV6Modes else { return nil }
+        defer { recordMLXActivity() }
         return try await polisher.translateStream(
             text: text,
             sourceLanguage: sourceLanguage,
@@ -532,6 +627,7 @@ final class MacCommandSession: @unchecked Sendable {
         }
         try Task.checkCancellation()
         outcome.commandMS = max(0, Int((Date().timeIntervalSince(commandStart) * 1_000).rounded()))
+        MacSpeculativeEngines.shared.recordMLXActivity()
         return outcome
     }
 
@@ -651,7 +747,16 @@ final class MacSpeculativeSession: @unchecked Sendable {
         if outcome.trace == nil {
             outcome.trace = await composer.currentTrace
         }
+        MacSpeculativeEngines.shared.recordMLXActivity()
         return outcome
+    }
+
+    /// Cancels only the currently running speculative draft (if any) without
+    /// marking the session committed, freeing `MLXExecutionGate` for higher-priority
+    /// tail ASR or peer A/B track completion.
+    func cancelInFlightDraft() {
+        let composer = composer
+        Task { await composer.cancelInFlightDraft() }
     }
 
     func cancel() {
@@ -703,7 +808,10 @@ final class MacABComparisonSession: @unchecked Sendable {
             context: context,
             onPartial: onPartial
         )
-        let chunked = ChunkedQwenASRRecognizer(transcriber: qwenASR)
+        let chunked = ChunkedQwenASRRecognizer(
+            transcriber: qwenASR,
+            onChunkTelemetry: MacSpeculativeEngines.logChunkTelemetry
+        )
         self.trackB = MacSpeculativeSession(
             engineLabel: "qwen3_chunked",
             startStream: { chunked.start(sampleRate: 16_000, hotwords: hotwords) },
@@ -714,6 +822,10 @@ final class MacABComparisonSession: @unchecked Sendable {
             context: context,
             onPartial: nil
         )
+        let trackBRef = self.trackB
+        chunked.setOnTailPending { [weak trackBRef] in
+            trackBRef?.cancelInFlightDraft()
+        }
     }
 
     func accept(_ samples: [Float]) {
@@ -721,8 +833,11 @@ final class MacABComparisonSession: @unchecked Sendable {
         trackB.accept(samples)
     }
 
-    /// Starts release on whichever track is scheduled first this round.
+    /// Starts release on whichever track is scheduled first this round, while
+    /// immediately cancelling any in-flight speculative draft on the second track
+    /// so it yields `MLXExecutionGate` without blocking `firstSide`.
     func releaseFirst() {
+        session(for: secondSide).cancelInFlightDraft()
         session(for: firstSide).release()
     }
 

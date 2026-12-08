@@ -18,6 +18,24 @@ import Velora
 /// - Flushes only the final un-transcribed tail chunk through `Qwen3-ASR` (not
 ///   the entire utterance), appends it, and returns the full transcript.
 public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sendable {
+    public struct ChunkTelemetry: Sendable, Equatable {
+        public var isTail: Bool
+        public var audioSeconds: Double
+        public var wallMS: Int
+        public var gateWaitMS: Int
+        public var melMS: Int
+        public var encodeMS: Int
+        public var prefillMS: Int
+        public var decodeMS: Int
+        public var generatedTokens: Int
+        public var effectiveMaxTokens: Int
+        public var stoppedByRepetition: Bool
+
+        public var summaryLine: String {
+            "qwen3_chunk: tail=\(isTail) audio=\(String(format: "%.2f", audioSeconds))s wall=\(wallMS)ms gate=\(gateWaitMS)ms mel=\(melMS)ms enc=\(encodeMS)ms prefill=\(prefillMS)ms dec=\(decodeMS)ms tok=\(generatedTokens)/\(effectiveMaxTokens) rep=\(stoppedByRepetition)"
+        }
+    }
+
     public struct Stats: Sendable, Equatable {
         public var chunkCount: Int = 0
         public var tailASRMS: Int = 0
@@ -53,16 +71,26 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
 
     public let transcriber: Qwen3ASRTranscriber
     public let segmenterConfiguration: AudioPauseSegmenter.Configuration
+    public let onChunkTelemetry: (@Sendable (ChunkTelemetry) -> Void)?
     private let lock = NSLock()
+    private var onTailPendingHandler: (@Sendable () -> Void)?
     private var session: Session?
     private var lastCompletedStats = Stats()
 
     public init(
         transcriber: Qwen3ASRTranscriber,
-        segmenterConfiguration: AudioPauseSegmenter.Configuration = .init()
+        segmenterConfiguration: AudioPauseSegmenter.Configuration = .init(),
+        onTailPending: (@Sendable () -> Void)? = nil,
+        onChunkTelemetry: (@Sendable (ChunkTelemetry) -> Void)? = nil
     ) {
         self.transcriber = transcriber
         self.segmenterConfiguration = segmenterConfiguration
+        self.onTailPendingHandler = onTailPending
+        self.onChunkTelemetry = onChunkTelemetry
+    }
+
+    public func setOnTailPending(_ handler: (@Sendable () -> Void)?) {
+        lock.withLock { onTailPendingHandler = handler }
     }
 
     public var latestStats: Stats {
@@ -87,6 +115,7 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
 
         let transcriber = self.transcriber
         let lock = self.lock
+        let onChunkTelemetry = self.onChunkTelemetry
         nextSession.workerTask = Task.detached(priority: .userInitiated) { [weak self] in
             var transcript = StreamingTranscript()
             for await item in workStream {
@@ -95,8 +124,25 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
                 case .chunk(let samples):
                     let t0 = Date()
                     do {
-                        let res = try await transcriber.transcribe(samples: samples, hotwords: hotwords)
+                        let res = try await transcriber.transcribe(
+                            samples: samples,
+                            hotwords: hotwords,
+                            priority: .speculative
+                        )
                         let ms = max(0, Int((Date().timeIntervalSince(t0) * 1_000).rounded()))
+                        onChunkTelemetry?(ChunkTelemetry(
+                            isTail: false,
+                            audioSeconds: res.audioSeconds,
+                            wallMS: ms,
+                            gateWaitMS: res.gateWaitMS,
+                            melMS: Int(res.melMS.rounded()),
+                            encodeMS: Int(res.encodeMS.rounded()),
+                            prefillMS: Int(res.prefillMS.rounded()),
+                            decodeMS: Int(res.decodeMS.rounded()),
+                            generatedTokens: res.generatedTokens.count,
+                            effectiveMaxTokens: res.effectiveMaxTokens,
+                            stoppedByRepetition: res.stoppedByRepetition
+                        ))
                         let cleaned = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         lock.withLock {
                             nextSession.stats.chunkCount += 1
@@ -116,7 +162,25 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
                     var tailText = ""
                     if let tailSamples, !tailSamples.isEmpty {
                         do {
-                            let res = try await transcriber.transcribe(samples: tailSamples, hotwords: hotwords)
+                            let res = try await transcriber.transcribe(
+                                samples: tailSamples,
+                                hotwords: hotwords,
+                                priority: .interactive
+                            )
+                            let tailWallMS = max(0, Int((Date().timeIntervalSince(t0) * 1_000).rounded()))
+                            onChunkTelemetry?(ChunkTelemetry(
+                                isTail: true,
+                                audioSeconds: res.audioSeconds,
+                                wallMS: tailWallMS,
+                                gateWaitMS: res.gateWaitMS,
+                                melMS: Int(res.melMS.rounded()),
+                                encodeMS: Int(res.encodeMS.rounded()),
+                                prefillMS: Int(res.prefillMS.rounded()),
+                                decodeMS: Int(res.decodeMS.rounded()),
+                                generatedTokens: res.generatedTokens.count,
+                                effectiveMaxTokens: res.effectiveMaxTokens,
+                                stoppedByRepetition: res.stoppedByRepetition
+                            ))
                             tailText = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         } catch {
                             fputs("[Velora][ChunkedQwenASR] tail transcribe failed: \(error)\n", stderr)
@@ -178,6 +242,10 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
             return (session, tail)
         }
         guard let (session, tail) = active else { return "" }
+        if let tail, !tail.isEmpty {
+            let handler = lock.withLock { onTailPendingHandler }
+            handler?()
+        }
         return await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
             session.workContinuation.yield(.finish(tail, done))
             session.workContinuation.finish()

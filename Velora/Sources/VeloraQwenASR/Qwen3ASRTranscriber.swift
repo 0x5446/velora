@@ -116,7 +116,7 @@ public actor Qwen3ASRTranscriber {
     /// Eliminates cold JIT compilation stalls on the first real utterance.
     public func prewarm() async throws {
         let loaded = try await ensureLoaded()
-        try await MLXExecutionGate.shared.withExclusiveAccess {
+        try await MLXExecutionGate.shared.withExclusiveAccess(priority: .background) {
             // 1s silent pass compiles unmasked encoder + decoder kernels.
             _ = try loaded.transcribe(
                 waveform: [Float](repeating: 0, count: 16_000),
@@ -133,11 +133,29 @@ public actor Qwen3ASRTranscriber {
         }
     }
 
+    /// Lightweight 1-token forward touch run on recording start after long idle
+    /// to page compressed/swapped Metal weight buffers back from SSD while the
+    /// user is still speaking (overlapping swap-in with speech time).
+    public func wakeTouch() async throws -> Int {
+        guard let loaded = model else { return 0 }
+        let t0 = ContinuousClock.now
+        try await MLXExecutionGate.shared.withExclusiveAccess(priority: .background) {
+            _ = try loaded.transcribe(
+                waveform: [Float](repeating: 0, count: 16_000),
+                hotwords: nil,
+                maxTokens: 1
+            )
+        }
+        let d = t0.duration(to: ContinuousClock.now)
+        return max(0, Int(d.components.seconds * 1_000 + d.components.attoseconds / 1_000_000_000_000_000))
+    }
+
     /// Transcribes 16 kHz mono Float32 PCM samples with optional hotwords
     /// (`"Keywords (use exact spelling): ..."`).
     public func transcribe(
         samples: [Float],
-        hotwords: [String] = []
+        hotwords: [String] = [],
+        priority: MLXExecutionGate.Priority? = nil
     ) async throws -> Qwen3ASRResult {
         guard !samples.isEmpty else {
             return Qwen3ASRResult(
@@ -158,7 +176,7 @@ public actor Qwen3ASRTranscriber {
         let loaded = try await ensureLoaded()
         let maxTokens = configuration.maxTokens
         let trimmedHotwords = hotwords.isEmpty ? nil : Array(hotwords.prefix(24))
-        return try await MLXExecutionGate.shared.withExclusiveAccess {
+        let (result, gateWaitMS) = try await MLXExecutionGate.shared.withExclusiveAccessTimed(priority: priority) {
             let result = try loaded.transcribe(
                 waveform: samples,
                 hotwords: trimmedHotwords,
@@ -170,6 +188,7 @@ public actor Qwen3ASRTranscriber {
             }
             return result
         }
+        return result.withGateWaitMS(gateWaitMS)
     }
 
     /// Convenience wrapper for audio file URLs (CLI / diagnostics).

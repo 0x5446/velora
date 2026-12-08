@@ -992,6 +992,7 @@ final class MacDictationController {
            ) {
             abComparisonSession = abSession
             audioService.setSpeechFrameHandler { samples in abSession.accept(samples) }
+            MacSpeculativeEngines.shared.wakeIfIdle()
         } else if (settings.mode == .input || settings.mode == .translate),
                   MacSpeculativePolishSettings.isEnabled,
                   let session = MacSpeculativeEngines.shared.makeSession(
@@ -1005,6 +1006,7 @@ final class MacDictationController {
                   ) {
             speculativeSession = session
             audioService.setSpeechFrameHandler { samples in session.accept(samples) }
+            MacSpeculativeEngines.shared.wakeIfIdle()
             // When v5.3 is loaded, step 2 of two-step translate falls back to
             // Ollama — warm it while the user speaks.
             if settings.mode == .translate, !MacSpeculativeEngines.shared.supportsV6Modes {
@@ -1170,6 +1172,7 @@ final class MacDictationController {
         commandSession = session
         commandTarget = target
         audioService.setSpeechFrameHandler { samples in session.accept(samples) }
+        MacSpeculativeEngines.shared.wakeIfIdle()
         refreshEscapeCancellationState()
 
         let title = selection.isEmpty

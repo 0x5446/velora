@@ -105,7 +105,9 @@ public actor RollingComposer {
         let id = nextID
         trace.started += 1
         do {
-            let result = try await polisher.polish(transcript: finalTranscript, draft: latest?.result.tokens, context: context)
+            let result = try await MLXExecutionGate.$currentPriority.withValue(.interactive) {
+                try await polisher.polish(transcript: finalTranscript, draft: latest?.result.tokens, context: context)
+            }
             recorded.insert(id)
             trace.finished += 1
             return finish(result, source: "regenerated", since: commitStart)
@@ -119,6 +121,16 @@ public actor RollingComposer {
     /// Abandons all work (e.g. the dictation was cancelled or timed out).
     public func cancel() {
         committed = true
+        inFlight?.task.cancel()
+    }
+
+    /// Cancels only the currently running speculative background draft without
+    /// marking the composer committed and while keeping any already-finished
+    /// `latest` draft intact for subsequent `commit(_:)` reuse.
+    /// Used when key release triggers higher-priority GPU work (e.g. final tail
+    /// ASR or the peer A/B track finishing first) so stale drafts yield the GPU.
+    public func cancelInFlightDraft() {
+        guard !committed else { return }
         inFlight?.task.cancel()
     }
 
