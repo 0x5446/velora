@@ -621,16 +621,20 @@ final class MacSpeculativeSession: @unchecked Sendable {
         }
 
         let commitStart = Date()
+        // Scale the polish deadline with transcript length so long 30-90s
+        // monologues (200-600+ chars) never time out 400ms before 4B finishes
+        // and fall back to raw unpolished ASR.
+        let effectiveDeadlineMS = max(deadlineMS, min(20_000, 3_000 + transcript.count * 25))
         do {
             let composer = composer
-            if let output = try await DeadlineRunner.run(deadlineMS: deadlineMS, operation: {
+            if let output = try await DeadlineRunner.run(deadlineMS: effectiveDeadlineMS, operation: {
                 try await composer.commit(transcript)
             }) {
                 outcome.polished = output.text
                 outcome.trace = output.trace
             } else {
                 await composer.cancel()
-                outcome.failure = "deadline:\(deadlineMS)ms"
+                outcome.failure = "deadline:\(effectiveDeadlineMS)ms"
             }
         } catch is CancellationError {
             await composer.cancel()
