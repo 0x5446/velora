@@ -407,6 +407,21 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     try FileManager.default.removeItem(at: root.appendingPathComponent("Models/polish-mlx-1.7b"))
     #expect(!SpeculativePolishAssets.isProfileInstalled(.fast, environment: env))
     #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .fast, environment: env)?.lastPathComponent == "polish-mlx")
+
+    // A dangling symlink for polish-mlx-1.7b must be treated as uninstalled and fall back cleanly.
+    try FileManager.default.createSymbolicLink(
+        at: root.appendingPathComponent("Models/polish-mlx-1.7b"),
+        withDestinationURL: root.appendingPathComponent("Models/does-not-exist")
+    )
+    #expect(!SpeculativePolishAssets.isProfileInstalled(.fast, environment: env))
+    #expect(SpeculativePolishAssets.resolvedModelDirectory(profile: .fast, environment: env)?.lastPathComponent == "polish-mlx")
+
+    // Tier label inference must reflect the actually loaded model weights rather than stale profile preference.
+    #expect(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: "v7.0-4b-6bit", fallbackProfile: .fast) == "4B")
+    #expect(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: "qwen3-1_7b-v6-mlx-4bit", fallbackProfile: .quality) == "1.7B")
+    #expect(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: "polish-mlx-1.7b", fallbackProfile: .quality) == "1.7B")
+    #expect(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: "custom-model-4bit", fallbackProfile: .fast) == "1.7B")
+    #expect(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: nil, fallbackProfile: .quality) == "4B")
 }
 
 @Test func appCategoryClassifierMapsBundlesBrowsersAndOverrides() {

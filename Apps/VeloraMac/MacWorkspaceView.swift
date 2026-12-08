@@ -241,13 +241,13 @@ struct MacWorkspaceView: View {
                 ProgressView()
                     .controlSize(.mini)
                 Text("切换模型中…")
-            } else if loadedPolishModelName != nil {
+            } else if let loadedPolishModelName {
                 Circle()
                     .fill(Color.veloraSuccess)
                     .frame(width: 6, height: 6)
                 Text(
                     "\(selectedASRMode.shortBadge) · "
-                        + (selectedPolishProfile == .quality ? "4B 就绪" : "1.7B 就绪")
+                        + "\(SpeculativePolishProfile.resolvedTierLabel(forLoadedModelName: loadedPolishModelName, fallbackProfile: selectedPolishProfile)) 就绪"
                 )
             } else {
                 Circle()
@@ -1144,23 +1144,34 @@ struct MacWorkspaceView: View {
             }
 
             Section {
+                let qualityInstalled = SpeculativePolishAssets.isProfileInstalled(.quality)
+                let fastInstalled = SpeculativePolishAssets.isProfileInstalled(.fast)
                 Picker("端侧润色模型", selection: polishModelProfileBinding) {
-                    Text("4B 质量档").tag(SpeculativePolishProfile.quality)
-                    Text("1.7B 极速档").tag(SpeculativePolishProfile.fast)
+                    Text(qualityInstalled ? "4B 质量档" : "4B 质量档（未安装）")
+                        .tag(SpeculativePolishProfile.quality)
+                    Text(fastInstalled ? "1.7B 极速档" : "1.7B 极速档（未安装）")
+                        .tag(SpeculativePolishProfile.fast)
                 }
                 .pickerStyle(.segmented)
+                .disabled(!(qualityInstalled && fastInstalled) && SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile))
                 HStack(spacing: 6) {
                     if isLoadingPolishModel {
                         ProgressView().controlSize(.small)
                         Text("正在切换并预热模型…")
+                    } else if !SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        if let loadedPolishModelName {
+                            Text("未安装 \(selectedPolishProfile.shortTierLabel) 独立权重，当前回退运行：\(loadedPolishModelName)")
+                        } else {
+                            Text("未检测到 \(selectedPolishProfile.shortTierLabel) 独立权重，将自动回退到默认模型")
+                        }
                     } else if let loadedPolishModelName {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Color.veloraSuccess)
                         Text("当前已加载：\(loadedPolishModelName)")
                     } else {
-                        Text(SpeculativePolishAssets.isProfileInstalled(selectedPolishProfile)
-                            ? "模型已就绪，首次听写自动加载"
-                            : "未检测到该档位独立权重，将自动回退到默认模型")
+                        Text("模型已就绪，首次听写自动加载")
                     }
                 }
                 .font(VeloraFont.caption(11))
@@ -1360,6 +1371,7 @@ struct MacWorkspaceView: View {
             get: { selectedPolishProfile },
             set: { newProfile in
                 guard newProfile != selectedPolishProfile else { return }
+                guard SpeculativePolishAssets.isProfileInstalled(newProfile) else { return }
                 polishModelProfileRaw = newProfile.rawValue
                 if speculativePolishEnabled {
                     MacSpeculativeEngines.shared.reloadForCurrentProfile()

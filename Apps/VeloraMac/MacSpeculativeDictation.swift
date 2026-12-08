@@ -141,9 +141,17 @@ final class MacSpeculativeEngines: @unchecked Sendable {
 
     func reloadForCurrentProfile() {
         let targetProfile = MacSpeculativePolishSettings.modelProfile
+        let resolvedNext = SpeculativePolishAssets.resolvedModelDirectory(profile: targetProfile)?
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
         lock.lock()
-        if polisher != nil && loadedProfile == targetProfile && loadTask == nil {
+        let currentResolved = polisher?.configuration.modelDirectory
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        if polisher != nil && loadTask == nil && (loadedProfile == targetProfile || (resolvedNext != nil && resolvedNext == currentResolved)) {
+            loadedProfile = targetProfile
             lock.unlock()
+            postDidChange()
             return
         }
         loadTask?.cancel()

@@ -249,6 +249,32 @@ public enum SpeculativePolishProfile: String, CaseIterable, Identifiable, Sendab
         }
     }
 
+    public var shortTierLabel: String {
+        switch self {
+        case .quality: return "4B"
+        case .fast: return "1.7B"
+        }
+    }
+
+    /// Infers the actual loaded tier label (`"4B"` or `"1.7B"`) from the resolved
+    /// model directory name so the UI never misreports a fallback 4B model as 1.7B
+    /// (and never confuses a `-4bit` quantization suffix with a `4B` parameter size).
+    public static func resolvedTierLabel(
+        forLoadedModelName name: String?,
+        fallbackProfile: SpeculativePolishProfile
+    ) -> String {
+        guard let lower = name?.lowercased(), !lower.isEmpty else {
+            return fallbackProfile.shortTierLabel
+        }
+        if lower.range(of: #"(^|[^a-z0-9])1[._]7b([^a-z0-9]|$)"#, options: .regularExpression) != nil {
+            return "1.7B"
+        }
+        if lower.range(of: #"(^|[^a-z0-9])4b([^a-z0-9]|$)"#, options: .regularExpression) != nil {
+            return "4B"
+        }
+        return fallbackProfile.shortTierLabel
+    }
+
     public var preferredDirectoryNames: [String] {
         switch self {
         case .quality:
