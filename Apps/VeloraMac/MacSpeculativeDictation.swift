@@ -103,6 +103,11 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     private var recognizer: XASRRecognizer?
     private var qwenASR: Qwen3ASRTranscriber?
     private var polisher: MLXDraftPolisher?
+    /// Isolated per-track KV caches used only in A/B comparison mode so Track A
+    /// and Track B share model weights without evicting each other's prefix cache.
+    private var abPolisherA: (any DraftPolisher)?
+    private var abPolisherB: (any DraftPolisher)?
+    private var abRoundCounter: Int = 0
     private var loadedProfile: SpeculativePolishProfile?
     private var isReloading = false
     private var isLoadingQwen = false
@@ -141,6 +146,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         loadTask?.cancel()
         loadTask = nil
         polisher = nil
+        abPolisherA = nil
+        abPolisherB = nil
         loadedProfile = nil
         startLoadLocked(profile: targetProfile, clearCacheFirst: true)
         lock.unlock()
@@ -148,7 +155,14 @@ final class MacSpeculativeEngines: @unchecked Sendable {
 
     /// Loads or releases Qwen3-ASR live when the user switches the 3-way ASR architecture mode.
     func reloadASRArchitectureMode() {
-        if MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR {
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        if mode != .abCompare {
+            lock.withLock {
+                abPolisherA = nil
+                abPolisherB = nil
+            }
+        }
+        if mode.needsQwenASR {
             prewarmQwenASRIfNeeded()
         } else {
             lock.withLock {
@@ -199,6 +213,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 lock.withLock {
                     self.recognizer = loadedRecognizer
                     self.polisher = nextPolisher
+                    self.abPolisherA = nil
+                    self.abPolisherB = nil
                     self.loadedProfile = targetProfile
                     self.loadTask = nil
                     self.isReloading = false
@@ -347,18 +363,30 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     /// Dual-pipeline side-by-side A/B session comparing pure Streaming X-ASR
-    /// against pure Pause-Chunked Qwen3-ASR (both with speculative rolling polish).
+    /// against pure Pause-Chunked Qwen3-ASR (both with speculative rolling polish,
+    /// isolated KV caches, and alternating release order for fair latency readings).
     func makeABComparisonSession(
         hotwords: [String] = [],
         context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacABComparisonSession? {
-        let engines = lock.withLock { (recognizer, qwenASR, polisher) }
-        guard let xasr = engines.0, let qwen = engines.1, let polisher = engines.2 else { return nil }
+        let resolved: (XASRRecognizer, Qwen3ASRTranscriber, any DraftPolisher, any DraftPolisher, MacABSide)? = lock.withLock {
+            guard let xasr = recognizer, let qwen = qwenASR, let polisher = polisher else { return nil }
+            let pA = abPolisherA ?? polisher.makeIsolatedPolisher()
+            let pB = abPolisherB ?? polisher.makeIsolatedPolisher()
+            abPolisherA = pA
+            abPolisherB = pB
+            abRoundCounter += 1
+            let firstSide: MacABSide = (abRoundCounter % 2 == 1) ? .trackA : .trackB
+            return (xasr, qwen, pA, pB, firstSide)
+        }
+        guard let (xasr, qwen, polisherA, polisherB, firstSide) = resolved else { return nil }
         return MacABComparisonSession(
             xasr: xasr,
             qwenASR: qwen,
-            polisher: polisher,
+            polisherA: polisherA,
+            polisherB: polisherB,
+            firstSide: firstSide,
             hotwords: hotwords,
             context: context,
             onPartial: onPartial
@@ -641,31 +669,37 @@ final class MacSpeculativeSession: @unchecked Sendable {
 /// Runs Track A (pure Streaming X-ASR + RollingComposer) and Track B (pure
 /// Pause-Chunked Qwen3-ASR + RollingComposer) on the exact same live audio stream.
 ///
-/// On key release:
-/// 1. `finishTrackA` completes Track A first with uncontended GPU access so its
-///    latency is authentic, allowing the Split A/B Review Card to appear right away.
-/// 2. `finishTrackB` then flushes Track B's final tail chunk + speculative polish
-///    commit, timed strictly from the start of Track B's release step so both sides
-///    display fair, uncontended latencies.
+/// Fairness guarantees:
+/// 1. Each track gets its own isolated KV `DecodeState` (`polisherA` / `polisherB`)
+///    sharing the same model weights, so Track A and Track B never evict each other's
+///    prefilled prompt/draft cache.
+/// 2. Release finish order alternates every round (`firstSide`: A -> B -> A -> B) so
+///    neither side systematically enjoys extra background drain time.
 final class MacABComparisonSession: @unchecked Sendable {
+    let firstSide: MacABSide
+    var secondSide: MacABSide { firstSide == .trackA ? .trackB : .trackA }
+
     private let trackA: MacSpeculativeSession
     private let trackB: MacSpeculativeSession
 
     init(
         xasr: XASRRecognizer,
         qwenASR: Qwen3ASRTranscriber,
-        polisher: any DraftPolisher,
+        polisherA: any DraftPolisher,
+        polisherB: any DraftPolisher,
+        firstSide: MacABSide = .trackA,
         hotwords: [String] = [],
         context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) {
+        self.firstSide = firstSide
         self.trackA = MacSpeculativeSession(
             engineLabel: "xasr",
             startStream: { xasr.start(sampleRate: 16_000, hotwords: hotwords) },
             acceptSamples: { xasr.accept(samples: $0) },
             finishASR: { await xasr.finish() },
             cancelASR: {},
-            polisher: polisher,
+            polisher: polisherA,
             context: context,
             onPartial: onPartial
         )
@@ -676,7 +710,7 @@ final class MacABComparisonSession: @unchecked Sendable {
             acceptSamples: { chunked.accept(samples: $0) },
             finishASR: { await chunked.finish() },
             cancelASR: { chunked.cancel() },
-            polisher: polisher,
+            polisher: polisherB,
             context: context,
             onPartial: nil
         )
@@ -687,19 +721,23 @@ final class MacABComparisonSession: @unchecked Sendable {
         trackB.accept(samples)
     }
 
-    /// Starts Track A release immediately (keeps Track B's tail flush until after A finishes
-    /// so neither side distorts the other's release-to-ready timing).
-    func releaseTrackA() {
-        trackA.release()
+    /// Starts release on whichever track is scheduled first this round.
+    func releaseFirst() {
+        session(for: firstSide).release()
     }
 
-    func finishTrackA(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
-        try await trackA.finish(deadlineMS: deadlineMS)
+    func finishFirst(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
+        try await session(for: firstSide).finish(deadlineMS: deadlineMS)
     }
 
-    func finishTrackB(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
-        trackB.release()
-        return try await trackB.finish(deadlineMS: deadlineMS)
+    func finishSecond(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
+        let second = session(for: secondSide)
+        second.release()
+        return try await second.finish(deadlineMS: deadlineMS)
+    }
+
+    private func session(for side: MacABSide) -> MacSpeculativeSession {
+        side == .trackA ? trackA : trackB
     }
 
     func cancel() {

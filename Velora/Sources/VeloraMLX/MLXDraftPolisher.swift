@@ -98,11 +98,28 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         _ = try await polish(transcript: "你好", draft: nil)
     }
 
+    /// Returns a lightweight `DraftPolisher` handle that shares the exact same
+    /// loaded `ModelContainer` weights but owns an isolated KV `DecodeState`.
+    /// Used by A/B comparison mode so Track A and Track B never evict each other's
+    /// prefilled prompt/draft KV cache during speech or on release.
+    public func makeIsolatedPolisher() -> any DraftPolisher {
+        IsolatedPolisher(parent: self, state: DecodeState())
+    }
+
     public func polish(transcript: String, draft: [Int]?) async throws -> PolishResult {
         try await polish(transcript: transcript, draft: draft, context: PolishContext())
     }
 
     public func polish(transcript: String, draft: [Int]?, context: PolishContext) async throws -> PolishResult {
+        try await polish(transcript: transcript, draft: draft, context: context, state: decodeState)
+    }
+
+    private func polish(
+        transcript: String,
+        draft: [Int]?,
+        context: PolishContext,
+        state: DecodeState
+    ) async throws -> PolishResult {
         try await runGeneration(
             systemPrompt: configuration.systemPrompt,
             userMessage: SpeculativePolishAssets.userMessage(
@@ -111,7 +128,8 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
                 context: context
             ),
             draft: draft ?? [],
-            usePromptLookup: configuration.enablePromptLookup
+            usePromptLookup: configuration.enablePromptLookup,
+            state: state
         )
     }
 
@@ -189,6 +207,7 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
         userMessage: String,
         draft: [Int],
         usePromptLookup: Bool,
+        state: DecodeState? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PolishResult {
         let container = try await loadedContainer()
@@ -203,11 +222,29 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             baseDraftTokens: configuration.baseDraftTokens,
             onPartial: onPartial
         )
-        let state = decodeState
+        let activeState = state ?? decodeState
         return try await MLXExecutionGate.shared.withExclusiveAccess {
             try await container.perform { context in
-                try Self.generate(request, context: context, state: state)
+                try Self.generate(request, context: context, state: activeState)
             }
+        }
+    }
+
+    private final class IsolatedPolisher: DraftPolisher, @unchecked Sendable {
+        private let parent: MLXDraftPolisher
+        private let state: DecodeState
+
+        init(parent: MLXDraftPolisher, state: DecodeState) {
+            self.parent = parent
+            self.state = state
+        }
+
+        func polish(transcript: String, draft: [Int]?) async throws -> PolishResult {
+            try await parent.polish(transcript: transcript, draft: draft, context: PolishContext(), state: state)
+        }
+
+        func polish(transcript: String, draft: [Int]?, context: PolishContext) async throws -> PolishResult {
+            try await parent.polish(transcript: transcript, draft: draft, context: context, state: state)
         }
     }
 

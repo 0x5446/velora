@@ -185,6 +185,7 @@ enum MacCorrectionJournal {
     static func recordABChoice(
         sessionID: String,
         winner: MacABSide,
+        firstFinishedSide: MacABSide,
         insertedText: String,
         candidateA: MacABComparisonCandidate,
         candidateB: MacABComparisonCandidate,
@@ -197,6 +198,7 @@ enum MacCorrectionJournal {
             "at": ISO8601DateFormatter().string(from: Date()),
             "session_id": sessionID,
             "winner": winner.rawValue,
+            "first_finished_side": firstFinishedSide.rawValue,
             "lang": language,
             "app_bundle": targetBundleID ?? "",
             "audio_ref": audioRef ?? NSNull(),

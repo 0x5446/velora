@@ -49,6 +49,7 @@ struct MacPendingABComparison: Identifiable {
     var target: MacInsertionTarget?
     var audioRef: String?
     var learnBlocked: Bool
+    var firstFinishedSide: MacABSide
     var candidateA: MacABComparisonCandidate
     var candidateB: MacABComparisonCandidate
 }
@@ -66,11 +67,17 @@ final class MacABComparisonModel: ObservableObject {
         editedB = item.candidateB.polishedText
     }
 
-    func updateTrackB(_ candidate: MacABComparisonCandidate) {
+    func updateCandidate(_ candidate: MacABComparisonCandidate) {
         guard var current = pending else { return }
-        current.candidateB = candidate
+        switch candidate.side {
+        case .trackA:
+            current.candidateA = candidate
+            editedA = candidate.polishedText
+        case .trackB:
+            current.candidateB = candidate
+            editedB = candidate.polishedText
+        }
         pending = current
-        editedB = candidate.polishedText
     }
 }
 
@@ -98,8 +105,8 @@ final class MacABComparisonPanelController {
         panel.makeKeyAndOrderFront(nil)
     }
 
-    func updateTrackB(_ candidate: MacABComparisonCandidate) {
-        model.updateTrackB(candidate)
+    func updateCandidate(_ candidate: MacABComparisonCandidate) {
+        model.updateCandidate(candidate)
     }
 
     func editedText(for side: MacABSide) -> String {
@@ -205,7 +212,10 @@ private struct MacABComparisonView: View {
             Text("A/B 识别与润色对比")
                 .font(VeloraFont.heading(14))
                 .foregroundStyle(Color.veloraInkPrimary)
-            Text("左右同源录音 · 均开启投机抢跑润色")
+            let orderNote = model.pending.map {
+                "左右同源录音 · 独立 KV Cache · 本轮先收尾 \($0.firstFinishedSide == .trackA ? "A" : "B")"
+            } ?? "左右同源录音 · 独立 KV Cache"
+            Text(orderNote)
                 .font(VeloraFont.caption(11))
                 .foregroundStyle(Color.veloraInkSecondary)
 
@@ -248,7 +258,7 @@ private struct MacABComparisonView: View {
                 Spacer()
                 if candidate.isLoading {
                     ProgressView().controlSize(.mini)
-                    Text("分句收尾中…")
+                    Text(candidate.side == .trackA ? "流式收尾中…" : "分句收尾中…")
                         .font(VeloraFont.mono(10.5))
                         .foregroundStyle(Color.veloraInkSecondary)
                 } else {
@@ -280,7 +290,7 @@ private struct MacABComparisonView: View {
                             .background(Color.veloraBackground, in: Capsule())
                     }
                 } else {
-                    Text("等待尾句 Qwen3-ASR + v7 润色…")
+                    Text(candidate.side == .trackA ? "等待尾句 X-ASR + v7 润色…" : "等待尾句 Qwen3-ASR + v7 润色…")
                         .font(VeloraFont.caption(10))
                         .foregroundStyle(Color.veloraInkSecondary)
                 }
@@ -298,7 +308,7 @@ private struct MacABComparisonView: View {
                 if candidate.isLoading {
                     VStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("正在完成 B 方案尾句转写与润色…")
+                        Text(candidate.side == .trackA ? "正在完成 A 方案流式收尾与润色…" : "正在完成 B 方案尾句转写与润色…")
                             .font(VeloraFont.caption(11))
                             .foregroundStyle(Color.veloraInkSecondary)
                     }

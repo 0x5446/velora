@@ -1287,7 +1287,7 @@ final class MacDictationController {
                 )
                 return
             }
-            ab?.releaseTrackA()
+            ab?.releaseFirst()
             guard let clip = clipOrNil, let ab else {
                 ab?.cancel()
                 isRecording = false
@@ -2167,19 +2167,21 @@ final class MacDictationController {
             }
 
             do {
-                let outcomeA = try await session.finishTrackA(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
+                let firstSide = session.firstSide
+                let secondSide = session.secondSide
+                let outcomeFirst = try await session.finishFirst(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
                 guard !Task.isCancelled else {
                     session.cancel()
                     return
                 }
-                let candidateA = await Self.buildABCandidate(
-                    side: .trackA,
-                    outcome: outcomeA,
+                let candidateFirst = await Self.buildABCandidate(
+                    side: firstSide,
+                    outcome: outcomeFirst,
                     prepared: prepared,
                     settings: settings
                 )
                 let detectedLang = TranslationLanguageResolver.dominantLanguage(
-                    in: outcomeA.transcript,
+                    in: outcomeFirst.transcript,
                     candidates: ["zh", "en"]
                 ) ?? settings.sourceLanguage
 
@@ -2189,8 +2191,9 @@ final class MacDictationController {
                     target: insertionTarget,
                     audioRef: audioRef,
                     learnBlocked: learnBlocked,
-                    candidateA: candidateA,
-                    candidateB: .loading(side: .trackB)
+                    firstFinishedSide: firstSide,
+                    candidateA: firstSide == .trackA ? candidateFirst : .loading(side: .trackA),
+                    candidateB: firstSide == .trackB ? candidateFirst : .loading(side: .trackB)
                 )
                 floatingPanel.hide(after: 0)
                 pendingABComparison = pending
@@ -2200,26 +2203,30 @@ final class MacDictationController {
                 abTrackBTask = Task { @MainActor [weak self] in
                     guard let self else { return }
                     do {
-                        let outcomeB = try await session.finishTrackB(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
+                        let outcomeSecond = try await session.finishSecond(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
                         guard !Task.isCancelled, self.pendingABComparison?.sessionID == sessionID else {
                             return
                         }
-                        let candidateB = await Self.buildABCandidate(
-                            side: .trackB,
-                            outcome: outcomeB,
+                        let candidateSecond = await Self.buildABCandidate(
+                            side: secondSide,
+                            outcome: outcomeSecond,
                             prepared: prepared,
                             settings: settings
                         )
                         if var current = self.pendingABComparison, current.sessionID == sessionID {
-                            current.candidateB = candidateB
+                            if secondSide == .trackA {
+                                current.candidateA = candidateSecond
+                            } else {
+                                current.candidateB = candidateSecond
+                            }
                             self.pendingABComparison = current
-                            self.abComparisonPanel.updateTrackB(candidateB)
+                            self.abComparisonPanel.updateCandidate(candidateSecond)
                         }
                     } catch is CancellationError {
                         return
                     } catch {
                         let failed = MacABComparisonCandidate(
-                            side: .trackB,
+                            side: secondSide,
                             asrText: "",
                             polishedText: "",
                             asrMS: 0,
@@ -2230,9 +2237,13 @@ final class MacDictationController {
                             failure: VeloraErrorPresenter.message(for: error)
                         )
                         if var current = self.pendingABComparison, current.sessionID == sessionID {
-                            current.candidateB = failed
+                            if secondSide == .trackA {
+                                current.candidateA = failed
+                            } else {
+                                current.candidateB = failed
+                            }
                             self.pendingABComparison = current
-                            self.abComparisonPanel.updateTrackB(failed)
+                            self.abComparisonPanel.updateCandidate(failed)
                         }
                     }
                 }
@@ -2378,6 +2389,7 @@ final class MacDictationController {
                 MacCorrectionJournal.recordABChoice(
                     sessionID: pending.sessionID,
                     winner: side,
+                    firstFinishedSide: pending.firstFinishedSide,
                     insertedText: insertText,
                     candidateA: pending.candidateA,
                     candidateB: pending.candidateB,
