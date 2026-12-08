@@ -559,6 +559,63 @@ private func iTermGrid(_ text: String, width: Int) -> String {
     #expect(window.contains("目标词"))
 }
 
+@Test func analyzeExtractsFullASCIIBrandAndTechWordsAsASRFix() {
+    let velora1 = VeloraEditAnalyzer.analyze(
+        inserted: "所以现在是最新版的 Valer，对吗？",
+        userFinal: "所以现在是最新版的 Velora，对吗？"
+    )
+    #expect(velora1.blocks.contains { $0.kind == .asrFix && $0.before == "Valer" && $0.after == "Velora" })
+
+    let velora2 = VeloraEditAnalyzer.analyze(
+        inserted: "所以现在是最新版的 Vivalo，对吗？",
+        userFinal: "所以现在是最新版的 Velora，对吗？"
+    )
+    #expect(velora2.blocks.contains { $0.kind == .asrFix && $0.before == "Vivalo" && $0.after == "Velora" })
+
+    let typeless = VeloraEditAnalyzer.analyze(
+        inserted: "我用 Typeles 录了一段话",
+        userFinal: "我用 Typeless 录了一段话"
+    )
+    #expect(typeless.blocks.contains { $0.kind == .asrFix && $0.before == "Typeles" && $0.after == "Typeless" })
+
+    let longTech = VeloraEditAnalyzer.analyze(
+        inserted: "我在用 Antigravit 写代码",
+        userFinal: "我在用 Antigravity 写代码"
+    )
+    #expect(longTech.blocks.contains { $0.kind == .asrFix && $0.before == "Antigravit" && $0.after == "Antigravity" })
+}
+
+@Test func promotionAggregatesDifferentMishearingsForSameTarget() throws {
+    let store = try temporaryPromotionStore()
+    store.recordAcceptedCorrection(term: "Valer", replacement: "Velora", sessionKey: "s1")
+    #expect(store.activeHotwordTerms(limit: 10).isEmpty)
+
+    // Different ASR misspelling for the SAME target word in a second session must promote!
+    store.recordAcceptedCorrection(term: "Vivalo", replacement: "Velora", sessionKey: "s2")
+    let active = store.activeHotwordTerms(limit: 10)
+    #expect(active.contains { $0.replacement == "Velora" })
+}
+
+@Test func activeHotwordsExcludeDemoSeedsAndRecallRefreshesFreshness() throws {
+    let store = try temporaryPromotionStore()
+    store.seedIfEmpty(InMemoryHotwordStore.defaultTerms)
+    store.recordAcceptedCorrection(term: "Valer", replacement: "Velora")
+    store.addManualTerm(term: "Typeles", replacement: "Typeless")
+
+    // Demo seed terms (e.g. 上屏, 议程) must not crowd out user hotwords;
+    // manual & recently edited terms rank ahead of any legacy seed entries.
+    let active = store.activeHotwordTerms(limit: 10)
+    #expect(Array(active.prefix(2).map(\.replacement)) == ["Typeless", "Velora"])
+    #expect(!active.contains { $0.replacement == "上屏" || $0.replacement == "议程" || $0.replacement == "回归测试" })
+
+    // Simulate 100 days later: touching recalled "Velora" keeps it alive through 90-day maintenance.
+    let future = Date().addingTimeInterval(100 * 86_400)
+    store.touchRecalledTerms(in: "Testing Velora today.", now: future)
+    store.performMaintenance(now: future)
+    let afterMaintenance = store.activeHotwordTerms(limit: 10)
+    #expect(afterMaintenance.contains { $0.replacement == "Velora" })
+}
+
 /// Not a test of behavior: exports the SHIPPED system prompt into the eval
 /// candidate files so pocs/tuning gates always run against the real thing.
 /// Inert unless VELORA_EXPORT_PROMPTS=1.

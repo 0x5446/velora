@@ -94,7 +94,8 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
                 switch item {
                 case .chunk(let samples):
                     let t0 = Date()
-                    if let res = try? await transcriber.transcribe(samples: samples, hotwords: hotwords) {
+                    do {
+                        let res = try await transcriber.transcribe(samples: samples, hotwords: hotwords)
                         let ms = max(0, Int((Date().timeIntervalSince(t0) * 1_000).rounded()))
                         let cleaned = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         lock.withLock {
@@ -107,13 +108,19 @@ public final class ChunkedQwenASRRecognizer: StreamingRecognizer, @unchecked Sen
                                 eventsContinuation.yield(event)
                             }
                         }
+                    } catch {
+                        fputs("[Velora][ChunkedQwenASR] chunk transcribe failed: \(error)\n", stderr)
                     }
                 case .finish(let tailSamples, let done):
                     let t0 = Date()
                     var tailText = ""
-                    if let tailSamples, !tailSamples.isEmpty,
-                       let res = try? await transcriber.transcribe(samples: tailSamples, hotwords: hotwords) {
-                        tailText = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let tailSamples, !tailSamples.isEmpty {
+                        do {
+                            let res = try await transcriber.transcribe(samples: tailSamples, hotwords: hotwords)
+                            tailText = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        } catch {
+                            fputs("[Velora][ChunkedQwenASR] tail transcribe failed: \(error)\n", stderr)
+                        }
                     }
                     let tailMS = max(0, Int((Date().timeIntervalSince(t0) * 1_000).rounded()))
                     for event in transcript.finish(tailText) {

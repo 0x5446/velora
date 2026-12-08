@@ -240,6 +240,28 @@ public final class SQLiteMemoryStore: MemoryStore, @unchecked Sendable {
                     "UPDATE terms SET promoted = 1 WHERE term = ? AND replacement = ? AND edit_count >= 2 AND session_count >= 2",
                     binds: [.text(term), .text(replacement)]
                 )
+                // Also aggregate across distinct mishearings targeting the SAME
+                // replacement (e.g. "Valer" -> "Velora" in s1 + "Vivalo" -> "Velora"
+                // in s2): ASR rarely makes the exact same phonetic misspelling twice,
+                // while all three engines (X-ASR, Qwen3-ASR, v7 <terms>) bias on the
+                // target replacement itself.
+                let totalEditsForTarget = scalarInt(
+                    "SELECT COALESCE(SUM(edit_count), 0) FROM terms WHERE disabled = 0 AND LOWER(replacement) = LOWER(?)",
+                    binds: [.text(replacement)]
+                )
+                let distinctSessionsForTarget = scalarInt(
+                    """
+                    SELECT COUNT(DISTINCT last_session_id) FROM terms
+                    WHERE disabled = 0 AND LOWER(replacement) = LOWER(?) AND last_session_id != ''
+                    """,
+                    binds: [.text(replacement)]
+                )
+                if totalEditsForTarget >= 2 && distinctSessionsForTarget >= 2 {
+                    run(
+                        "UPDATE terms SET promoted = 1 WHERE disabled = 0 AND LOWER(replacement) = LOWER(?)",
+                        binds: [.text(replacement)]
+                    )
+                }
             }
             enforceActiveCapLocked()
         }
@@ -383,6 +405,92 @@ public final class SQLiteMemoryStore: MemoryStore, @unchecked Sendable {
                 "UPDATE terms SET disabled = 0, promoted = 1 WHERE term = ? AND replacement = ?",
                 binds: [.text(newTerm), .text(newReplacement)]
             )
+        }
+    }
+
+    /// Refreshes `last_seen_at` for every active hotword whose `replacement`
+    /// appears in a completed dictation, so useful hotwords that keep working
+    /// never get demoted by the 90-day inactivity maintenance sweep.
+    public func touchRecalledTerms(in text: String, now: Date = Date()) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let loweredText = trimmed.lowercased()
+        let timestamp = now.timeIntervalSince1970
+        queue.sync {
+            let sql = "SELECT term, replacement FROM terms WHERE disabled = 0 AND promoted = 1"
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                return
+            }
+            var matched: [(term: String, replacement: String)] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                let term = columnText(statement, 0)
+                let replacement = columnText(statement, 1)
+                guard replacement.count >= 2 else { continue }
+                let hit = replacement.allSatisfy(\.isASCII)
+                    ? loweredText.contains(replacement.lowercased())
+                    : trimmed.contains(replacement)
+                if hit {
+                    matched.append((term, replacement))
+                }
+            }
+            sqlite3_finalize(statement)
+            for pair in matched {
+                run(
+                    "UPDATE terms SET last_seen_at = ? WHERE term = ? AND replacement = ?",
+                    binds: [.double(timestamp), .text(pair.term), .text(pair.replacement)]
+                )
+            }
+        }
+    }
+
+    /// Returns active user-owned hotwords prioritized for ASR hotword biasing
+    /// and v7 `<terms>` context injection:
+    /// 1) Explicit manual dictionary entries (`source = 'manual'`)
+    /// 2) Promoted auto-learned terms (`source = 'accepted_correction'`, `promoted = 1`)
+    ///
+    /// Legacy demo seed terms (`input_product_term`, `asr_homophone_term`, `seed`)
+    /// and 1-character noise edits are excluded so they never crowd out real
+    /// user vocabulary.
+    public func activeHotwordTerms(limit: Int = 20) -> [HotwordCandidate] {
+        guard limit > 0 else { return [] }
+        return queue.sync {
+            let sql = """
+            SELECT term, replacement, source, edit_count, base_score
+            FROM terms
+            WHERE disabled = 0
+              AND LENGTH(replacement) >= 2
+              AND (source = 'manual' OR (source = 'accepted_correction' AND promoted = 1))
+            ORDER BY
+              CASE WHEN source = 'manual' THEN 0 ELSE 1 END ASC,
+              edit_count DESC,
+              last_seen_at DESC,
+              base_score DESC
+            LIMIT ?
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                return []
+            }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int(statement, 1, Int32(limit))
+            var result: [HotwordCandidate] = []
+            var seenReplacements = Set<String>()
+            while sqlite3_step(statement) == SQLITE_ROW {
+                let term = columnText(statement, 0)
+                let replacement = columnText(statement, 1)
+                let source = columnText(statement, 2)
+                let baseScore = sqlite3_column_double(statement, 4)
+                let key = replacement.lowercased()
+                guard seenReplacements.insert(key).inserted else { continue }
+                result.append(HotwordCandidate(
+                    term: term,
+                    replacement: replacement,
+                    score: max(baseScore, source == "manual" ? 9.0 : 6.5),
+                    reasons: [source]
+                ))
+            }
+            return result
         }
     }
 
@@ -803,8 +911,8 @@ public final class SQLiteMemoryStore: MemoryStore, @unchecked Sendable {
     }
 
     static func isReasonableTermPair(term: String, replacement: String) -> Bool {
-        (1...12).contains(term.count)
-            && (1...12).contains(replacement.count)
+        (1...24).contains(term.count)
+            && (1...24).contains(replacement.count)
             && term != replacement
             && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -864,12 +972,24 @@ public final class SQLiteMemoryStore: MemoryStore, @unchecked Sendable {
         }
     }
 
-    private func scalarInt(_ sql: String) -> Int {
+    private func columnText(_ statement: OpaquePointer?, _ index: Int32) -> String {
+        sqlite3_column_text(statement, index).map { String(cString: $0) } ?? ""
+    }
+
+    private func scalarInt(_ sql: String, binds: [Bind] = []) -> Int {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
             return 0
         }
         defer { sqlite3_finalize(statement) }
+        for (index, bind) in binds.enumerated() {
+            switch bind {
+            case .text(let value):
+                sqlite3_bind_text(statement, Int32(index + 1), value, -1, sqliteTransient)
+            case .double(let value):
+                sqlite3_bind_double(statement, Int32(index + 1), value)
+            }
+        }
         guard sqlite3_step(statement) == SQLITE_ROW else {
             return 0
         }

@@ -1,9 +1,15 @@
 import Foundation
 
-/// Lightweight, deterministic energy/RMS pause segmenter for 16 kHz mono Float32
-/// audio streams. Cuts speech into sentence-sized chunks at natural pauses so an
-/// offline/non-streaming ASR model (like `Qwen3-ASR`) can operate in a clean
-/// pseudo-streaming mode and drive speculative rolling polish during speech.
+/// Lightweight, deterministic, **lossless** energy/RMS pause segmenter for
+/// 16 kHz mono Float32 audio streams. Cuts speech into sentence-sized chunks at
+/// natural pauses so an offline/non-streaming ASR model (like `Qwen3-ASR`) can
+/// operate in a clean pseudo-streaming mode and drive speculative rolling polish
+/// during speech.
+///
+/// Key invariant: unlike a VAD that discards low-energy frames, this segmenter
+/// buffers ALL un-emitted audio between cuts so softer speech or English tails
+/// can NEVER be silently dropped. Energy thresholds only choose *where* to cut
+/// (and skip pure dead silence after a completed pause cut).
 public struct AudioPauseSegmenter: Sendable {
     public struct Configuration: Sendable, Equatable {
         public var sampleRate: Int = 16_000
@@ -12,21 +18,30 @@ public struct AudioPauseSegmenter: Sendable {
         /// Audio retained before speech onset so initial consonants are never clipped.
         public var preRollMS: Int = 240
         /// Minimum active speech inside a segment before a pause can trigger a cut.
-        public var minSpeechMS: Int = 900
-        /// Trailing silence required to emit a pause-bounded chunk.
-        public var pauseSilenceMS: Int = 450
+        public var minSpeechMS: Int = 1_000
+        /// Trailing silence required to emit a pause-bounded chunk (550 ms avoids
+        /// splitting mid-clause breaths like "align with [pause] product manager").
+        public var pauseSilenceMS: Int = 550
         /// Trailing silence kept at the end of an emitted chunk for clean decoder framing.
-        public var tailKeepMS: Int = 160
+        public var tailKeepMS: Int = 200
         /// Safety cap: if the speaker talks nonstop without a pause, cut at the
         /// quietest dip in the trailing window so chunks stay bounded and rolling
         /// polish still fires during long monologues.
         public var maxChunkMS: Int = 12_000
         /// Trailing window searched for the quietest frame on a max-chunk cut.
         public var maxChunkSearchWindowMS: Int = 2_000
-        /// Minimum RMS floor to treat a frame as speech.
-        public var minSpeechRMS: Float = 0.014
+        /// Minimum RMS floor to treat a frame as active speech (calibrated for
+        /// real MacBook mics where room silence is ~0.0018 and soft speech is 0.006-0.015).
+        public var minSpeechRMS: Float = 0.006
         /// Multiplier over adaptive background noise RMS.
-        public var noiseMultiplier: Float = 2.8
+        public var noiseMultiplier: Float = 2.4
+        /// Hard upper bound on `noiseFloorRMS` so softer speech can NEVER pull the
+        /// adaptive threshold upward into a self-deafening runaway loop.
+        public var maxNoiseFloorRMS: Float = 0.005
+        /// Minimum peak frame RMS required in the remaining tail on `finish()` so
+        /// genuine dead silence after an already-emitted pause cut stays 0 ms, while
+        /// even very soft spoken tails are ALWAYS flushed to ASR.
+        public var minFinishPeakRMS: Float = 0.0035
 
         public init() {}
 
@@ -42,13 +57,15 @@ public struct AudioPauseSegmenter: Sendable {
     public let configuration: Configuration
 
     private var pendingSamples: [Float] = []
-    private var preRollFrames: [[Float]] = []
-    private var activeFrames: [[Float]] = []
-    private var activeFrameRMS: [Float] = []
-    private var inSpeech = false
+    /// Continuous, lossless buffer of all frames since the last cut (except pure
+    /// excess leading silence trimmed before the first active/audible frame).
+    private var bufferedFrames: [[Float]] = []
+    private var bufferedFrameRMS: [Float] = []
+    private var hasSeenSpeech = false
+    private var firstAudibleFrameIndex: Int?
     private var speechFramesInSegment = 0
     private var trailingSilenceFrames = 0
-    private var noiseFloorRMS: Float = 0.005
+    private var noiseFloorRMS: Float = 0.0022
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -75,115 +92,162 @@ public struct AudioPauseSegmenter: Sendable {
         return emitted
     }
 
-    /// Flushes any remaining spoken tail on key release. Returns `nil` when only
-    /// silence followed the last emitted chunk.
+    /// Flushes any remaining audible tail on key release. Returns `nil` ONLY when
+    /// the un-emitted buffer contains pure silence (peak frame RMS < `minFinishPeakRMS`).
     public mutating func finish() -> [Float]? {
-        if !pendingSamples.isEmpty && inSpeech {
+        if !pendingSamples.isEmpty {
             let rms = Self.rms(of: pendingSamples)
-            activeFrames.append(pendingSamples)
-            activeFrameRMS.append(rms)
+            bufferedFrames.append(pendingSamples)
+            bufferedFrameRMS.append(rms)
+            if rms >= configuration.minFinishPeakRMS && firstAudibleFrameIndex == nil {
+                firstAudibleFrameIndex = bufferedFrames.count - 1
+            }
             if rms >= speechThreshold {
+                hasSeenSpeech = true
                 speechFramesInSegment += 1
+                trailingSilenceFrames = 0
+            } else {
+                trailingSilenceFrames += 1
             }
         }
         pendingSamples.removeAll(keepingCapacity: false)
 
-        guard inSpeech, speechFramesInSegment >= 4 else {
+        guard !bufferedFrames.isEmpty else {
             resetSegment()
             return nil
         }
 
-        // Trim excessive trailing silence while preserving `tailKeepFrames`.
-        let trimmableSilence = max(0, trailingSilenceFrames - configuration.tailKeepFrames)
-        let keepCount = max(1, activeFrames.count - trimmableSilence)
-        let chunk = flatten(activeFrames[..<keepCount])
+        let peakRMS = bufferedFrameRMS.max() ?? 0
+        guard hasSeenSpeech || peakRMS >= configuration.minFinishPeakRMS else {
+            resetSegment()
+            return nil
+        }
+
+        // Trim only pure leading silence beyond `preRollFrames` and excess trailing silence
+        // beyond `tailKeepFrames` — never drop any frame above `minFinishPeakRMS`.
+        let startIdx: Int
+        if let firstAudible = firstAudibleFrameIndex {
+            startIdx = max(0, firstAudible - configuration.preRollFrames)
+        } else {
+            startIdx = 0
+        }
+        let lastAudible = bufferedFrameRMS.lastIndex { $0 >= configuration.minFinishPeakRMS }
+            ?? (bufferedFrames.count - 1)
+        let endIdx = min(bufferedFrames.count, lastAudible + 1 + configuration.tailKeepFrames)
+        guard endIdx > startIdx else {
+            resetSegment()
+            return nil
+        }
+
+        let chunk = flatten(bufferedFrames[startIdx..<endIdx])
         resetSegment()
         return chunk.isEmpty ? nil : chunk
     }
 
     private var speechThreshold: Float {
-        max(configuration.minSpeechRMS, noiseFloorRMS * configuration.noiseMultiplier)
+        let cappedNoise = min(noiseFloorRMS, configuration.maxNoiseFloorRMS)
+        return max(configuration.minSpeechRMS, cappedNoise * configuration.noiseMultiplier)
     }
 
     private mutating func processFrame(_ frame: [Float]) -> [Float]? {
         let rms = Self.rms(of: frame)
         let isSpeechFrame = rms >= speechThreshold
+        let isAudibleFrame = rms >= configuration.minFinishPeakRMS
 
-        if !inSpeech {
-            if isSpeechFrame {
-                inSpeech = true
-                activeFrames = preRollFrames
-                activeFrameRMS = preRollFrames.map(Self.rms(of:))
-                preRollFrames.removeAll(keepingCapacity: true)
-                activeFrames.append(frame)
-                activeFrameRMS.append(rms)
-                speechFramesInSegment = 1
-                trailingSilenceFrames = 0
-            } else {
-                // Smoothly adapt background noise floor during silence.
-                noiseFloorRMS = noiseFloorRMS * 0.94 + min(rms, 0.03) * 0.06
-                preRollFrames.append(frame)
-                if preRollFrames.count > configuration.preRollFrames {
-                    preRollFrames.removeFirst(preRollFrames.count - configuration.preRollFrames)
-                }
+        // Only update the background noise estimate on clearly quiet frames,
+        // and clamp it strictly below `maxNoiseFloorRMS` so speech can NEVER
+        // poison the threshold.
+        if rms < configuration.minSpeechRMS * 1.25 {
+            let clamped = min(rms, configuration.maxNoiseFloorRMS)
+            let alpha: Float = clamped < noiseFloorRMS ? 0.08 : 0.03
+            noiseFloorRMS = min(
+                configuration.maxNoiseFloorRMS,
+                noiseFloorRMS * (1 - alpha) + clamped * alpha
+            )
+        }
+
+        bufferedFrames.append(frame)
+        bufferedFrameRMS.append(rms)
+
+        if isAudibleFrame && firstAudibleFrameIndex == nil {
+            firstAudibleFrameIndex = bufferedFrames.count - 1
+        }
+
+        if isSpeechFrame {
+            hasSeenSpeech = true
+            speechFramesInSegment += 1
+            trailingSilenceFrames = 0
+        } else if hasSeenSpeech {
+            trailingSilenceFrames += 1
+        } else if firstAudibleFrameIndex == nil {
+            // Pure leading silence before any audible audio: keep only `preRollFrames`
+            // so silence-only pauses never bloat memory or trigger maxChunk cuts.
+            let excess = bufferedFrames.count - configuration.preRollFrames
+            if excess > 0 {
+                bufferedFrames.removeFirst(excess)
+                bufferedFrameRMS.removeFirst(excess)
             }
             return nil
         }
 
-        activeFrames.append(frame)
-        activeFrameRMS.append(rms)
-        if isSpeechFrame {
-            speechFramesInSegment += 1
-            trailingSilenceFrames = 0
-        } else {
-            trailingSilenceFrames += 1
-            // Gently update noise floor on clearly quiet frames.
-            if rms < noiseFloorRMS * 1.5 {
-                noiseFloorRMS = noiseFloorRMS * 0.97 + rms * 0.03
-            }
-        }
-
-        // Natural pause cut: enough speech accumulated + trailing pause reached.
-        if speechFramesInSegment >= configuration.minSpeechFrames,
+        // 1. Natural pause cut: enough active speech accumulated + trailing pause reached.
+        if hasSeenSpeech,
+           speechFramesInSegment >= configuration.minSpeechFrames,
            trailingSilenceFrames >= configuration.pauseSilenceFrames {
+            let startIdx: Int
+            if let firstAudible = firstAudibleFrameIndex {
+                startIdx = max(0, firstAudible - configuration.preRollFrames)
+            } else {
+                startIdx = 0
+            }
             let trimmable = max(0, trailingSilenceFrames - configuration.tailKeepFrames)
-            let keepCount = max(1, activeFrames.count - trimmable)
-            let chunk = flatten(activeFrames[..<keepCount])
-            // Seed next pre-roll with the trailing silence frames we just saw.
-            let nextPreRollStart = max(0, activeFrames.count - configuration.preRollFrames)
-            let nextPreRoll = Array(activeFrames[nextPreRollStart...])
+            let keepEnd = max(startIdx + 1, bufferedFrames.count - trimmable)
+            let chunk = flatten(bufferedFrames[startIdx..<keepEnd])
+            // Seed next buffer with the trailing silence frames as pre-roll.
+            let nextPreRollStart = max(0, bufferedFrames.count - configuration.preRollFrames)
+            let nextPreRoll = Array(bufferedFrames[nextPreRollStart...])
+            let nextPreRollRMS = Array(bufferedFrameRMS[nextPreRollStart...])
             resetSegment()
-            preRollFrames = nextPreRoll
+            bufferedFrames = nextPreRoll
+            bufferedFrameRMS = nextPreRollRMS
             return chunk
         }
 
-        // Nonstop-speech safety cut: split at the lowest-energy frame in the trailing window.
-        if activeFrames.count >= configuration.maxChunkFrames {
-            let searchStart = max(configuration.minSpeechFrames, activeFrames.count - configuration.maxChunkSearchFrames)
-            var bestIdx = activeFrames.count - 1
+        // 2. Nonstop-speech (or long whisper) safety cut: split at the lowest-energy
+        //    frame in the trailing window while preserving every remainder frame.
+        if bufferedFrames.count >= configuration.maxChunkFrames {
+            let startIdx: Int
+            if let firstAudible = firstAudibleFrameIndex {
+                startIdx = max(0, firstAudible - configuration.preRollFrames)
+            } else {
+                startIdx = 0
+            }
+            let searchStart = max(
+                startIdx + configuration.minSpeechFrames,
+                bufferedFrames.count - configuration.maxChunkSearchFrames
+            )
+            let clampedSearchStart = min(searchStart, max(startIdx + 1, bufferedFrames.count - 1))
+            var bestIdx = bufferedFrames.count - 1
             var bestRMS = Float.greatestFiniteMagnitude
-            for idx in searchStart..<activeFrames.count {
-                if activeFrameRMS[idx] < bestRMS {
-                    bestRMS = activeFrameRMS[idx]
+            for idx in clampedSearchStart..<bufferedFrames.count {
+                if bufferedFrameRMS[idx] < bestRMS {
+                    bestRMS = bufferedFrameRMS[idx]
                     bestIdx = idx
                 }
             }
-            let cutIdx = max(1, min(bestIdx + 1, activeFrames.count))
-            let chunk = flatten(activeFrames[..<cutIdx])
-            let remainderFrames = Array(activeFrames[cutIdx...])
-            let remainderRMS = Array(activeFrameRMS[cutIdx...])
-            if remainderFrames.isEmpty {
-                resetSegment()
-            } else {
-                activeFrames = remainderFrames
-                activeFrameRMS = remainderRMS
+            let cutIdx = max(startIdx + 1, min(bestIdx + 1, bufferedFrames.count))
+            let chunk = flatten(bufferedFrames[startIdx..<cutIdx])
+            let remainderFrames = Array(bufferedFrames[cutIdx...])
+            let remainderRMS = Array(bufferedFrameRMS[cutIdx...])
+            resetSegment()
+            if !remainderFrames.isEmpty {
+                bufferedFrames = remainderFrames
+                bufferedFrameRMS = remainderRMS
+                firstAudibleFrameIndex = remainderRMS.firstIndex { $0 >= configuration.minFinishPeakRMS }
                 speechFramesInSegment = remainderRMS.filter { $0 >= speechThreshold }.count
-                trailingSilenceFrames = 0
-                inSpeech = speechFramesInSegment > 0
-                if !inSpeech {
-                    preRollFrames = Array(remainderFrames.suffix(configuration.preRollFrames))
-                    activeFrames.removeAll(keepingCapacity: true)
-                    activeFrameRMS.removeAll(keepingCapacity: true)
+                hasSeenSpeech = speechFramesInSegment > 0
+                if hasSeenSpeech, let lastSpeech = remainderRMS.lastIndex(where: { $0 >= speechThreshold }) {
+                    trailingSilenceFrames = remainderRMS.count - 1 - lastSpeech
                 }
             }
             return chunk
@@ -193,29 +257,27 @@ public struct AudioPauseSegmenter: Sendable {
     }
 
     private mutating func resetSegment() {
-        activeFrames.removeAll(keepingCapacity: true)
-        activeFrameRMS.removeAll(keepingCapacity: true)
-        inSpeech = false
+        bufferedFrames.removeAll(keepingCapacity: true)
+        bufferedFrameRMS.removeAll(keepingCapacity: true)
+        hasSeenSpeech = false
+        firstAudibleFrameIndex = nil
         speechFramesInSegment = 0
         trailingSilenceFrames = 0
     }
 
     private func flatten(_ frames: ArraySlice<[Float]>) -> [Float] {
-        let total = frames.reduce(0) { $0 + $1.count }
+        var total = 0
+        for f in frames { total += f.count }
         var out: [Float] = []
         out.reserveCapacity(total)
-        for frame in frames {
-            out.append(contentsOf: frame)
-        }
+        for f in frames { out.append(contentsOf: f) }
         return out
     }
 
     private static func rms(of samples: [Float]) -> Float {
         guard !samples.isEmpty else { return 0 }
-        var sum: Float = 0
-        for s in samples {
-            sum += s * s
-        }
-        return sqrt(sum / Float(samples.count))
+        var sumSq: Float = 0
+        for s in samples { sumSq += s * s }
+        return sqrtf(sumSq / Float(samples.count))
     }
 }

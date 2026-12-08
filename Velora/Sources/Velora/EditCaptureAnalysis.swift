@@ -84,7 +84,10 @@ public enum VeloraEditAnalyzer {
     ) -> VeloraEditAnalysis {
         let similarity = VeloraTextSimilarity.normalizedSimilarity(inserted, userFinal)
         let rawBlocks = editSpans(before: inserted, after: userFinal)
-        let isRewrite = similarity < rewriteSimilarityFloor
+        let isSingleASCIITermFix = rawBlocks.count == 1
+            && VeloraLearnGate.isASCIITerm(rawBlocks[0].before)
+            && VeloraLearnGate.isASCIITerm(rawBlocks[0].after)
+        let isRewrite = similarity < rewriteSimilarityFloor && !isSingleASCIITermFix
 
         let blocks = rawBlocks.compactMap { span -> VeloraEditBlock? in
             classify(
@@ -146,70 +149,108 @@ public enum VeloraEditAnalyzer {
         }
         ops.reverse()
 
-        var spans: [(before: String, after: String)] = []
-        var currentBefore = ""
-        var currentAfter = ""
-        var equalRun = ""
+        struct IndexedSpan {
+            var aStart: Int
+            var aEnd: Int
+            var bStart: Int
+            var bEnd: Int
+        }
+
+        var rawSpans: [IndexedSpan] = []
+        var aPos = 0
+        var bPos = 0
+        var spanAStart = 0
+        var spanBStart = 0
+        var lastChangeAEnd = 0
+        var lastChangeBEnd = 0
+        var equalRun = 0
         var inSpan = false
 
         func flush() {
             if inSpan {
-                spans.append((currentBefore, currentAfter))
-                currentBefore = ""
-                currentAfter = ""
+                rawSpans.append(IndexedSpan(
+                    aStart: spanAStart,
+                    aEnd: lastChangeAEnd,
+                    bStart: spanBStart,
+                    bEnd: lastChangeBEnd
+                ))
                 inSpan = false
             }
-            equalRun = ""
+            equalRun = 0
         }
 
         for op in ops {
             switch op {
-            case .equal(let character):
-                guard inSpan else {
-                    continue
+            case .equal:
+                if inSpan {
+                    equalRun += 1
+                    // A short unchanged bridge keeps one logical edit together;
+                    // two or more unchanged characters end the span.
+                    if equalRun >= 2 {
+                        flush()
+                    }
                 }
-                equalRun.append(character)
-                // A short unchanged bridge keeps one logical edit together;
-                // two or more unchanged characters end the span.
-                if equalRun.count >= 2 {
-                    currentBefore.removeLast(equalRun.count - 1)
-                    currentAfter.removeLast(equalRun.count - 1)
-                    // The bridge characters minus the final run belong to the
-                    // span only while the run was still short; drop the whole
-                    // trailing run and close.
-                    flush()
-                } else {
-                    currentBefore.append(character)
-                    currentAfter.append(character)
+                aPos += 1
+                bPos += 1
+            case .delete:
+                if !inSpan {
+                    spanAStart = aPos
+                    spanBStart = bPos
+                    inSpan = true
                 }
-            case .delete(let character):
-                inSpan = true
-                equalRun = ""
-                currentBefore.append(character)
-            case .insert(let character):
-                inSpan = true
-                equalRun = ""
-                currentAfter.append(character)
+                equalRun = 0
+                aPos += 1
+                lastChangeAEnd = aPos
+                lastChangeBEnd = bPos
+            case .insert:
+                if !inSpan {
+                    spanAStart = aPos
+                    spanBStart = bPos
+                    inSpan = true
+                }
+                equalRun = 0
+                bPos += 1
+                lastChangeAEnd = aPos
+                lastChangeBEnd = bPos
             }
         }
         flush()
 
-        // Trim bridge remnants: spans may end with the single equal character
-        // appended while the run was short.
-        return spans.map { span in
-            var before = span.before
-            var after = span.after
-            while let lastB = before.last, let lastA = after.last, lastB == lastA {
-                before.removeLast()
-                after.removeLast()
+        // Expand spans that touch an ASCII word character to enclosing ASCII
+        // word boundaries so editing "Valer" -> "Velora" or "Typeles" ->
+        // "Typeless" extracts the full token rather than "aler" -> "elora" or "" -> "s".
+        func isASCIIWordChar(_ ch: Character) -> Bool {
+            guard ch.isASCII else { return false }
+            return ch.isLetter || ch.isNumber || ch == "-" || ch == "_"
+        }
+
+        var expanded: [IndexedSpan] = []
+        for var span in rawSpans {
+            let touchesASCIIWord =
+                a[span.aStart..<span.aEnd].contains(where: isASCIIWordChar)
+                || b[span.bStart..<span.bEnd].contains(where: isASCIIWordChar)
+                || (span.aStart > 0 && isASCIIWordChar(a[span.aStart - 1]) && span.aEnd < a.count && isASCIIWordChar(a[span.aEnd]))
+                || (span.bStart > 0 && isASCIIWordChar(b[span.bStart - 1]) && span.bEnd < b.count && isASCIIWordChar(b[span.bEnd]))
+            if touchesASCIIWord {
+                while span.aStart > 0 && isASCIIWordChar(a[span.aStart - 1]) { span.aStart -= 1 }
+                while span.aEnd < a.count && isASCIIWordChar(a[span.aEnd]) { span.aEnd += 1 }
+                while span.bStart > 0 && isASCIIWordChar(b[span.bStart - 1]) { span.bStart -= 1 }
+                while span.bEnd < b.count && isASCIIWordChar(b[span.bEnd]) { span.bEnd += 1 }
             }
-            while let firstB = before.first, let firstA = after.first, firstB == firstA {
-                before.removeFirst()
-                after.removeFirst()
+            if let last = expanded.last, span.aStart <= last.aEnd && span.bStart <= last.bEnd {
+                expanded[expanded.count - 1].aEnd = max(last.aEnd, span.aEnd)
+                expanded[expanded.count - 1].bEnd = max(last.bEnd, span.bEnd)
+            } else {
+                expanded.append(span)
             }
+        }
+
+        return expanded.compactMap { span in
+            let before = String(a[span.aStart..<span.aEnd])
+            let after = String(b[span.bStart..<span.bEnd])
+            guard before != after, !(before.isEmpty && after.isEmpty) else { return nil }
             return (before, after)
         }
-        .filter { !($0.before.isEmpty && $0.after.isEmpty) }
     }
 
     // MARK: - Classification
@@ -259,10 +300,31 @@ public enum VeloraEditAnalyzer {
         }
 
         let pinyinDistance = VeloraPinyin.distance(trimmedBefore, trimmedAfter)
-        let isShort = (1...6).contains(trimmedBefore.count) && (1...6).contains(trimmedAfter.count)
+        let isASCIITechEdit = VeloraLearnGate.isASCIITerm(trimmedBefore) && VeloraLearnGate.isASCIITerm(trimmedAfter)
+        let isShort: Bool = isASCIITechEdit
+            ? ((2...24).contains(trimmedBefore.count) && (2...24).contains(trimmedAfter.count))
+            : ((1...6).contains(trimmedBefore.count) && (1...6).contains(trimmedAfter.count))
+        let isSoundOrTechMatch: Bool
+        if VeloraPinyin.isNearHomophone(trimmedBefore, trimmedAfter) {
+            isSoundOrTechMatch = true
+        } else if isASCIITechEdit && VeloraLearnGate.looksLikeProperOrTechTerm(trimmedAfter) {
+            // ASR mishearings of English brand/tech words ("Valer"/"Vivalo" -> "Velora",
+            // "Qwin" -> "Qwen3-ASR") often exceed strict 1/3 edit distance while sharing
+            // initial consonant/letter or moderate Levenshtein proximity.
+            let lb = trimmedBefore.lowercased()
+            let la = trimmedAfter.lowercased()
+            let maxLen = max(lb.count, la.count)
+            let sameInitial = lb.first != nil && lb.first == la.first
+            let sharedLetters = Set(lb).intersection(Set(la)).count
+            let sharedRatio = Double(sharedLetters) / Double(max(1, min(Set(lb).count, Set(la).count)))
+            isSoundOrTechMatch = (sameInitial && (pinyinDistance <= max(3, (maxLen * 2) / 3) || sharedRatio >= 0.5))
+                || pinyinDistance <= max(2, maxLen / 2)
+        } else {
+            isSoundOrTechMatch = false
+        }
         if isShort,
            !inRewrite,
-           VeloraPinyin.isNearHomophone(trimmedBefore, trimmedAfter),
+           isSoundOrTechMatch,
            VeloraLearnGate.isLearnablePair(term: trimmedBefore, replacement: trimmedAfter) {
             return VeloraEditBlock(
                 kind: .asrFix,
@@ -301,21 +363,63 @@ public enum VeloraEditAnalyzer {
 /// frequency function words are hard-banned: one bad entry silently rewrites
 /// every future dictation (HomophoneReplacer replaces unconditionally).
 public enum VeloraLearnGate {
+    /// True when the token is a pure-ASCII English/technical term (letters, digits,
+    /// hyphen, underscore, dot, or at most 2 interior spaces) containing at least
+    /// two ASCII letters.
+    public static func isASCIITerm(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...24).contains(trimmed.count) else { return false }
+        var letterCount = 0
+        var spaceCount = 0
+        for ch in trimmed {
+            guard ch.isASCII else { return false }
+            if ch.isLetter {
+                letterCount += 1
+            } else if ch == " " {
+                spaceCount += 1
+                if spaceCount > 2 { return false }
+            } else if ch.isNumber || ch == "-" || ch == "_" || ch == "." {
+                continue
+            } else {
+                return false
+            }
+        }
+        return letterCount >= 2
+    }
+
+    /// True when an ASCII term has proper-noun or technical cues (capitalized,
+    /// CamelCase, acronym, or hyphenated/versioned identifier like `Qwen3-ASR`).
+    public static func looksLikeProperOrTechTerm(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isASCIITerm(trimmed) else { return false }
+        if trimmed.contains(where: { $0.isUppercase }) { return true }
+        if trimmed.contains("-") || trimmed.contains("_") || trimmed.contains(".") { return true }
+        return trimmed.contains(where: \.isNumber)
+    }
+
     public static func isLearnablePair(term: String, replacement: String) -> Bool {
         guard SQLiteMemoryStore.isReasonableTermPair(term: term, replacement: replacement) else {
             return false
         }
+        let lowerTerm = term.lowercased()
+        let lowerReplacement = replacement.lowercased()
+        guard !stopwords.contains(lowerTerm), !stopwords.contains(lowerReplacement) else {
+            return false
+        }
+        // Pure-ASCII English / technical terms (e.g. "Velora", "Typeless",
+        // "Antigravity", "Qwen3-ASR", "prompt injection") may be up to 24 chars
+        // and contain hyphens or model version digits.
+        if isASCIITerm(term) && isASCIITerm(replacement) {
+            return true
+        }
+        // CJK / mixed spans stay tightly bounded (<= 6 chars, no digits/symbols)
+        // so sentence rewrites and mixed numeric forms ("v2版本") never enter.
         guard term.count <= 6, replacement.count <= 6 else {
             return false
         }
         let forbidden = CharacterSet(charactersIn: "0123456789/\\@#$&*<>{}[]()=+~`|\"'")
         guard term.rangeOfCharacter(from: forbidden) == nil,
               replacement.rangeOfCharacter(from: forbidden) == nil else {
-            return false
-        }
-        let lowerTerm = term.lowercased()
-        let lowerReplacement = replacement.lowercased()
-        guard !stopwords.contains(lowerTerm), !stopwords.contains(lowerReplacement) else {
             return false
         }
         return true

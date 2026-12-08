@@ -802,6 +802,7 @@ final class MacDictationController {
             startUndoWatch()
             if !review.learnBlocked {
                 let insertedLanguage = selection == .source ? review.sourceLanguage : review.targetLanguage
+                memoryStore?.touchRecalledTerms(in: insertText)
                 MacCorrectionJournal.recordInsertion(
                     sessionID: review.sessionID,
                     mode: .translate,
@@ -1613,6 +1614,7 @@ final class MacDictationController {
                     if !learnBlocked {
                         let sessionID = result.session.id.uuidString
                         let audioRef = MacAudioClipVault.store(clipAt: clip.url, sessionID: sessionID)
+                        memoryStore?.touchRecalledTerms(in: result.finalText)
                         MacCorrectionJournal.recordInsertion(
                             sessionID: sessionID,
                             mode: settings.mode,
@@ -1815,10 +1817,7 @@ final class MacDictationController {
         let appCategory = MacAppStyleStore.shared.resolve(bundleID: bundleID, windowTitle: screen.windowTitle)
         let glossary: [HotwordCandidate]
         if let store = memoryStore {
-            glossary = store.listTerms()
-                .filter { !$0.disabled && ($0.promoted || $0.source == "manual") }
-                .prefix(20)
-                .map { HotwordCandidate(term: $0.term, replacement: $0.replacement, score: 5, reasons: []) }
+            glossary = store.activeHotwordTerms(limit: 20)
         } else {
             glossary = []
         }
@@ -2354,7 +2353,28 @@ final class MacDictationController {
                 at: Date()
             )
             startUndoWatch()
+            var learnedTerms: [String] = []
             if !pending.learnBlocked {
+                memoryStore?.touchRecalledTerms(in: insertText)
+                if insertText != chosen.polishedText, let store = memoryStore {
+                    let analysis = VeloraEditAnalyzer.analyze(
+                        inserted: chosen.polishedText,
+                        userFinal: insertText
+                    )
+                    if !analysis.isRewrite {
+                        for block in analysis.blocks where block.kind == .asrFix {
+                            guard block.after.count >= 2 else { continue }
+                            store.addManualTerm(
+                                term: block.before,
+                                replacement: block.after,
+                                language: pending.language
+                            )
+                            if !learnedTerms.contains(block.after) {
+                                learnedTerms.append(block.after)
+                            }
+                        }
+                    }
+                }
                 MacCorrectionJournal.recordABChoice(
                     sessionID: pending.sessionID,
                     winner: side,
@@ -2399,10 +2419,13 @@ final class MacDictationController {
                     )
                 }
             }
+            let learnedSuffix = learnedTerms.isEmpty
+                ? ""
+                : " · 已记住热词 \(learnedTerms.joined(separator: ", "))"
             floatingPanel.show(
                 MacFloatingStatus(
                     phase: .inserted,
-                    title: "已上屏 · \(side.label)",
+                    title: "已上屏 · \(side.label)\(learnedSuffix)",
                     detail: "松手 \(chosen.totalMS)ms · \(insertText.oneLinePreview(maxLength: 84))",
                     startedAt: nil
                 )
