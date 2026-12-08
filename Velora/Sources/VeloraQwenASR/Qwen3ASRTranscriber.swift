@@ -116,19 +116,21 @@ public actor Qwen3ASRTranscriber {
     /// Eliminates cold JIT compilation stalls on the first real utterance.
     public func prewarm() async throws {
         let loaded = try await ensureLoaded()
-        // 1s silent pass compiles unmasked encoder + decoder kernels.
-        _ = try loaded.transcribe(
-            waveform: [Float](repeating: 0, count: 16_000),
-            hotwords: ["Velora"],
-            maxTokens: 8
-        )
-        // 9s silent pass compiles multi-block (>8s) attention mask path.
-        _ = try loaded.transcribe(
-            waveform: [Float](repeating: 0, count: 16_000 * 9),
-            hotwords: nil,
-            maxTokens: 4
-        )
-        MLX.Memory.clearCache()
+        try await MLXExecutionGate.shared.withExclusiveAccess {
+            // 1s silent pass compiles unmasked encoder + decoder kernels.
+            _ = try loaded.transcribe(
+                waveform: [Float](repeating: 0, count: 16_000),
+                hotwords: ["Velora"],
+                maxTokens: 8
+            )
+            // 9s silent pass compiles multi-block (>8s) attention mask path.
+            _ = try loaded.transcribe(
+                waveform: [Float](repeating: 0, count: 16_000 * 9),
+                hotwords: nil,
+                maxTokens: 4
+            )
+            MLX.Memory.clearCache()
+        }
     }
 
     /// Transcribes 16 kHz mono Float32 PCM samples with optional hotwords
@@ -154,16 +156,20 @@ public actor Qwen3ASRTranscriber {
             )
         }
         let loaded = try await ensureLoaded()
-        let result = try loaded.transcribe(
-            waveform: samples,
-            hotwords: hotwords.isEmpty ? nil : Array(hotwords.prefix(24)),
-            maxTokens: configuration.maxTokens
-        )
-        // Reclaim large transient buffers on long (>20s) utterances.
-        if samples.count > 16_000 * 20 {
-            MLX.Memory.clearCache()
+        let maxTokens = configuration.maxTokens
+        let trimmedHotwords = hotwords.isEmpty ? nil : Array(hotwords.prefix(24))
+        return try await MLXExecutionGate.shared.withExclusiveAccess {
+            let result = try loaded.transcribe(
+                waveform: samples,
+                hotwords: trimmedHotwords,
+                maxTokens: maxTokens
+            )
+            // Reclaim large transient buffers on long (>20s) utterances.
+            if samples.count > 16_000 * 20 {
+                MLX.Memory.clearCache()
+            }
+            return result
         }
-        return result
     }
 
     /// Convenience wrapper for audio file URLs (CLI / diagnostics).

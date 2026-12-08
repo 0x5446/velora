@@ -507,3 +507,31 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
     #expect(okListResult.warnings.isEmpty)
     #expect(okListResult.polishedText.contains("1. 对华鹰派"))
 }
+
+@Test func audioPauseSegmenterSplitsAtPausesAndFlushesFinalTail() {
+    var seg = AudioPauseSegmenter()
+    let sr = 16_000
+    let speech1 = [Float](repeating: 0.12, count: sr * 2) // 2.0s speech
+    let pause = [Float](repeating: 0.0, count: Int(Double(sr) * 0.6)) // 0.6s pause (>0.45s)
+    let speech2 = [Float](repeating: 0.12, count: Int(Double(sr) * 1.5)) // 1.5s speech
+
+    var chunks: [[Float]] = []
+    chunks += seg.accept(speech1)
+    #expect(chunks.isEmpty) // still speaking, no pause yet
+    chunks += seg.accept(pause)
+    #expect(chunks.count == 1) // emitted chunk 1 at pause!
+    #expect(chunks[0].count >= sr * 2)
+
+    chunks += seg.accept(speech2)
+    #expect(chunks.count == 1) // chunk 2 still open
+    let tail = seg.finish()
+    #expect(tail != nil)
+    #expect((tail?.count ?? 0) >= sr)
+}
+
+@Test func audioPauseSegmenterSkipsPureSilenceOnFinish() {
+    var seg = AudioPauseSegmenter()
+    let silence = [Float](repeating: 0.001, count: 16_000 * 2)
+    #expect(seg.accept(silence).isEmpty)
+    #expect(seg.finish() == nil)
+}

@@ -79,7 +79,7 @@ struct MacWorkspaceView: View {
     // Settings
     @AppStorage(OllamaLocalClient.residentKeepAliveDefaultsKey) private var keepModelResident = false
     @AppStorage(MacSpeculativePolishSettings.enabledKey) private var speculativePolishEnabled = true
-    @AppStorage(MacSpeculativePolishSettings.qwenASREnabledKey) private var qwenASREnabled = true
+    @AppStorage(MacSpeculativePolishSettings.asrModeKey) private var asrModeRaw = MacASRArchitectureMode.abCompare.rawValue
     @AppStorage(MacSpeculativePolishSettings.modelProfileKey) private var polishModelProfileRaw = SpeculativePolishProfile.quality.rawValue
     @AppStorage(MacHotKeyTriggerStyle.defaultsKey) private var triggerStyleRaw = MacHotKeyTriggerStyle.hybrid.rawValue
     @AppStorage(MacHUDTranscriptSettings.enabledKey) private var hudLiveTranscript = true
@@ -246,7 +246,7 @@ struct MacWorkspaceView: View {
                     .fill(Color.veloraSuccess)
                     .frame(width: 6, height: 6)
                 Text(
-                    (isQwenASRReady ? "\(qwenASRDisplayName) + " : "")
+                    "\(selectedASRMode.shortBadge) · "
                         + (selectedPolishProfile == .quality ? "4B 就绪" : "1.7B 就绪")
                 )
             } else {
@@ -1166,28 +1166,40 @@ struct MacWorkspaceView: View {
                 .font(VeloraFont.caption(11))
                 .foregroundStyle(Color.veloraInkSecondary)
 
-                Toggle("高精度本地识别（\(qwenASRDisplayName) MLX）", isOn: $qwenASREnabled)
-                    .onChange(of: qwenASREnabled) { _, _ in
-                        MacSpeculativeEngines.shared.reloadQwenASRSetting()
-                    }
-                HStack(spacing: 6) {
-                    if !qwenASREnabled {
-                        Text("已关闭 · 仅使用 X-ASR 流式识别")
-                    } else if isLoadingQwenASR {
-                        ProgressView().controlSize(.small)
-                        Text("正在预热 \(qwenASRDisplayName)（原生 Swift MLX）…")
-                    } else if isQwenASRReady {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.veloraSuccess)
-                        Text("两段式混合 ASR 已激活（\(qwenASRDisplayName)）：说话时 X-ASR 实时字幕，松手精转")
-                    } else if MacSpeculativeEngines.qwenASRAssetsAvailable {
-                        Text("\(qwenASRDisplayName) 权重已就绪，将在后台预热")
-                    } else {
-                        Text("未检测到本地 Qwen3-ASR 权重，自动使用 X-ASR")
+                Picker("语音识别方案", selection: asrModeBinding) {
+                    ForEach(MacASRArchitectureMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
-                .font(VeloraFont.caption(11))
-                .foregroundStyle(Color.veloraInkSecondary)
+                .pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(selectedASRMode.descriptionText)
+                        .font(VeloraFont.caption(11))
+                        .foregroundStyle(Color.veloraInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if selectedASRMode == .xasr {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.veloraSuccess)
+                            Text("X-ASR 流式已激活（已释放 Qwen3-ASR 显存）")
+                        } else if isLoadingQwenASR {
+                            ProgressView().controlSize(.small)
+                            Text("正在预热 \(qwenASRDisplayName)（原生 Swift MLX）…")
+                        } else if isQwenASRReady {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.veloraSuccess)
+                            Text(selectedASRMode == .abCompare
+                                ? "A/B 对比已就绪：X-ASR 流式 vs \(qwenASRDisplayName) 分句（均带投机抢跑）"
+                                : "\(qwenASRDisplayName) 停顿分句 + 投机抢跑已就绪")
+                        } else if MacSpeculativeEngines.qwenASRAssetsAvailable {
+                            Text("\(qwenASRDisplayName) 权重已就绪，将在后台预热")
+                        } else {
+                            Text("未检测到本地 Qwen3-ASR 权重，自动回退 X-ASR")
+                        }
+                    }
+                    .font(VeloraFont.caption(11))
+                    .foregroundStyle(Color.veloraInkSecondary)
+                }
 
                 Picker("翻译目标语言", selection: targetLanguageBinding) {
                     ForEach(targetLanguageOptions, id: \.self) { code in
@@ -1322,6 +1334,21 @@ struct MacWorkspaceView: View {
     private enum MacInsertSide: Hashable {
         case source
         case target
+    }
+
+    private var selectedASRMode: MacASRArchitectureMode {
+        MacASRArchitectureMode(rawValue: asrModeRaw) ?? .abCompare
+    }
+
+    private var asrModeBinding: Binding<MacASRArchitectureMode> {
+        Binding(
+            get: { selectedASRMode },
+            set: { newMode in
+                guard newMode != selectedASRMode else { return }
+                asrModeRaw = newMode.rawValue
+                MacSpeculativeEngines.shared.reloadASRArchitectureMode()
+            }
+        )
     }
 
     private var selectedPolishProfile: SpeculativePolishProfile {

@@ -182,6 +182,48 @@ enum MacCorrectionJournal {
         append(entry)
     }
 
+    static func recordABChoice(
+        sessionID: String,
+        winner: MacABSide,
+        insertedText: String,
+        candidateA: MacABComparisonCandidate,
+        candidateB: MacABComparisonCandidate,
+        targetBundleID: String?,
+        language: String,
+        audioRef: String?
+    ) {
+        append([
+            "kind": "ab_asr_choice",
+            "at": ISO8601DateFormatter().string(from: Date()),
+            "session_id": sessionID,
+            "winner": winner.rawValue,
+            "lang": language,
+            "app_bundle": targetBundleID ?? "",
+            "audio_ref": audioRef ?? NSNull(),
+            "inserted_text": insertedText,
+            "track_a": [
+                "engine": candidateA.side.rawValue,
+                "asr_text": candidateA.asrText,
+                "polished_text": candidateA.polishedText,
+                "asr_ms": candidateA.asrMS,
+                "polish_ms": candidateA.polishMS,
+                "total_ms": candidateA.totalMS,
+                "draft_tag": candidateA.draftTag,
+                "warnings": candidateA.warnings,
+            ] as [String: Any],
+            "track_b": [
+                "engine": candidateB.side.rawValue,
+                "asr_text": candidateB.asrText,
+                "polished_text": candidateB.polishedText,
+                "asr_ms": candidateB.asrMS,
+                "polish_ms": candidateB.polishMS,
+                "total_ms": candidateB.totalMS,
+                "draft_tag": candidateB.draftTag,
+                "warnings": candidateB.warnings,
+            ] as [String: Any],
+        ])
+    }
+
     static func recordPostInsertEdit(
         sessionID: String,
         mode: DictationMode,

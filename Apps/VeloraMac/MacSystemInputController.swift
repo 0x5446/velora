@@ -343,6 +343,14 @@ final class MacDictationController {
             self?.dismissCommandResult()
         }
     )
+    private lazy var abComparisonPanel = MacABComparisonPanelController(
+        onSelect: { [weak self] side, text in
+            self?.confirmABComparison(side: side, text: text)
+        },
+        onCancel: { [weak self] in
+            self?.dismissABComparison()
+        }
+    )
     private var isRecording = false {
         didSet {
             guard oldValue != isRecording else {
@@ -355,7 +363,9 @@ final class MacDictationController {
     private var activeSettings: VeloraRuntimeSettings?
     private var pendingReview: MacPendingTranslationReview?
     private var pendingCommandResult: MacPendingCommandResult?
+    private var pendingABComparison: MacPendingABComparison?
     private var translationStepTask: Task<Void, Never>?
+    private var abTrackBTask: Task<Void, Never>?
     private var recordingStartTask: Task<Void, Never>?
     private var pipelineTask: Task<Void, Never>?
     private var pipelineGeneration = 0
@@ -369,6 +379,8 @@ final class MacDictationController {
     private var contextPrepTask: Task<MacPreparedPipelineContext?, Never>?
     /// Speculative-path session of the current recording (input & two-step translate).
     private var speculativeSession: MacSpeculativeSession?
+    /// Dual-track A/B comparison session (X-ASR vs Chunked Qwen3-ASR).
+    private var abComparisonSession: MacABComparisonSession?
     /// Active command-mode session (streaming X-ASR + v6 command runner).
     private var commandSession: MacCommandSession?
     /// Target app captured when command recording starts (selection stays in this app).
@@ -427,8 +439,10 @@ final class MacDictationController {
         recordingStartTask?.cancel()
         pipelineTask?.cancel()
         translationStepTask?.cancel()
+        abTrackBTask?.cancel()
         contextPrepTask?.cancel()
         detachSpeculativeSession()?.cancel()
+        detachABComparisonSession()?.cancel()
         detachCommandSession()?.cancel()
         stopUndoWatch()
         postInsertObserver.invalidate()
@@ -487,6 +501,9 @@ final class MacDictationController {
     }
 
     func toggleRecordingFromHotKey() {
+        if pendingABComparison != nil {
+            dismissABComparison()
+        }
         if pendingReview != nil {
             confirmPendingReview()
             return
@@ -503,6 +520,9 @@ final class MacDictationController {
     }
 
     func toggleTranslationFromHotKey() {
+        if pendingABComparison != nil {
+            dismissABComparison()
+        }
         if pendingReview != nil {
             confirmPendingReview()
             return
@@ -520,6 +540,9 @@ final class MacDictationController {
     }
 
     func toggleCommandFromHotKey() {
+        if pendingABComparison != nil {
+            dismissABComparison()
+        }
         if pendingCommandResult != nil {
             dismissCommandResult()
             return
@@ -539,6 +562,11 @@ final class MacDictationController {
 
     @discardableResult
     func cancelActiveFlow() -> Bool {
+        if pendingABComparison != nil {
+            dismissABComparison()
+            return true
+        }
+
         if pendingCommandResult != nil {
             dismissCommandResult()
             return true
@@ -637,6 +665,13 @@ final class MacDictationController {
     private func detachSpeculativeSession() -> MacSpeculativeSession? {
         let session = speculativeSession
         speculativeSession = nil
+        audioService.setSpeechFrameHandler(nil)
+        return session
+    }
+
+    private func detachABComparisonSession() -> MacABComparisonSession? {
+        let session = abComparisonSession
+        abComparisonSession = nil
         audioService.setSpeechFrameHandler(nil)
         return session
     }
@@ -881,6 +916,7 @@ final class MacDictationController {
     private func refreshEscapeCancellationState() {
         let enabled = pendingReview != nil
             || pendingCommandResult != nil
+            || pendingABComparison != nil
             || isRecording
             || recordingStartTask != nil
             || pipelineTask != nil
@@ -902,6 +938,7 @@ final class MacDictationController {
             try? FileManager.default.removeItem(at: clip.url)
         }
         detachSpeculativeSession()?.cancel()
+        detachABComparisonSession()?.cancel()
         detachCommandSession()?.cancel()
         MacSoundCue.cancelled()
         refreshEscapeCancellationState()
@@ -937,11 +974,13 @@ final class MacDictationController {
         // while recording; endpoints drive rolling dictate regenerations and
         // partial hypotheses stream to the HUD.
         detachSpeculativeSession()?.cancel()
+        detachABComparisonSession()?.cancel()
         detachCommandSession()?.cancel()
         let quickContext = quickASRAndPolishContext()
-        if (settings.mode == .input || settings.mode == .translate),
+        if settings.mode == .input,
            MacSpeculativePolishSettings.isEnabled,
-           let session = MacSpeculativeEngines.shared.makeSession(
+           MacSpeculativeEngines.shared.shouldUseABCompareForDictation,
+           let abSession = MacSpeculativeEngines.shared.makeABComparisonSession(
                hotwords: quickContext.hotwords,
                context: quickContext.polishContext,
                onPartial: { [weak self] text in
@@ -950,6 +989,19 @@ final class MacDictationController {
                    }
                }
            ) {
+            abComparisonSession = abSession
+            audioService.setSpeechFrameHandler { samples in abSession.accept(samples) }
+        } else if (settings.mode == .input || settings.mode == .translate),
+                  MacSpeculativePolishSettings.isEnabled,
+                  let session = MacSpeculativeEngines.shared.makeSession(
+                      hotwords: quickContext.hotwords,
+                      context: quickContext.polishContext,
+                      onPartial: { [weak self] text in
+                          Task { @MainActor in
+                              self?.floatingPanel.updateLiveTranscript(text)
+                          }
+                      }
+                  ) {
             speculativeSession = session
             audioService.setSpeechFrameHandler { samples in session.accept(samples) }
             // When v5.3 is loaded, step 2 of two-step translate falls back to
@@ -1018,6 +1070,7 @@ final class MacDictationController {
                     }
                     if generation == recordingGeneration {
                         detachSpeculativeSession()?.cancel()
+                        detachABComparisonSession()?.cancel()
                     }
                     return
                 }
@@ -1048,6 +1101,7 @@ final class MacDictationController {
                 activeSettings = nil
                 audioService.setLevelHandler(nil)
                 detachSpeculativeSession()?.cancel()
+                detachABComparisonSession()?.cancel()
                 refreshEscapeCancellationState()
                 floatingPanel.show(
                     MacFloatingStatus(
@@ -1216,6 +1270,30 @@ final class MacDictationController {
                 return
             }
             runCommandPipeline(with: clip, session: cmd, target: capturedTarget)
+            return
+        }
+        if abComparisonSession != nil {
+            let ab = detachABComparisonSession()
+            if let error = audioService.speechFrameError {
+                MacLearningDebugLog.log("ab: frame delivery failed (\(error))")
+                ab?.cancel()
+                isRecording = false
+                audioService.setLevelHandler(nil)
+                refreshEscapeCancellationState()
+                if let clip = clipOrNil { try? FileManager.default.removeItem(at: clip.url) }
+                floatingPanel.show(
+                    MacFloatingStatus(phase: .error, title: "录音异常", detail: "\(error)", startedAt: nil)
+                )
+                return
+            }
+            ab?.releaseTrackA()
+            guard let clip = clipOrNil, let ab else {
+                ab?.cancel()
+                isRecording = false
+                refreshEscapeCancellationState()
+                return
+            }
+            runABComparisonPipeline(with: clip, session: ab)
             return
         }
         var speculative = detachSpeculativeSession()
@@ -2040,6 +2118,319 @@ final class MacDictationController {
     private func dismissCommandResult() {
         pendingCommandResult = nil
         commandResultPanel.hide()
+        refreshEscapeCancellationState()
+    }
+
+    private func runABComparisonPipeline(
+        with clip: MacRecordedAudioClip,
+        session: MacABComparisonSession
+    ) {
+        let settings = activeSettings ?? settingsStore.load()
+        let insertionTarget = MacInsertionTarget.captureFrontmost()
+        let learnBlocked = MacLearningPrivacy.focusedBlockReason(
+            bundleID: insertionTarget?.bundleIdentifier
+        ) != nil
+        activeSettings = nil
+        isRecording = false
+        audioService.setLevelHandler(nil)
+        refreshEscapeCancellationState()
+        floatingPanel.show(
+            MacFloatingStatus(
+                phase: .transcribing,
+                title: "A/B 对比处理中",
+                detail: "X-ASR 流式 vs Qwen3-ASR 分句",
+                startedAt: nil
+            )
+        )
+
+        let contextTask = contextPrepTask
+        contextPrepTask = nil
+        pipelineTask?.cancel()
+        abTrackBTask?.cancel()
+        abTrackBTask = nil
+        pipelineGeneration += 1
+        let generation = pipelineGeneration
+
+        pipelineTask = Task {
+            let prepared = await contextTask?.value
+            let sessionID = UUID().uuidString
+            let audioRef: String? = learnBlocked
+                ? nil
+                : MacAudioClipVault.store(clipAt: clip.url, sessionID: sessionID)
+            defer {
+                if generation == pipelineGeneration {
+                    pipelineTask = nil
+                }
+                refreshEscapeCancellationState()
+                if audioRef == nil {
+                    try? FileManager.default.removeItem(at: clip.url)
+                }
+            }
+
+            do {
+                let outcomeA = try await session.finishTrackA(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
+                guard !Task.isCancelled else {
+                    session.cancel()
+                    return
+                }
+                let candidateA = await Self.buildABCandidate(
+                    side: .trackA,
+                    outcome: outcomeA,
+                    prepared: prepared,
+                    settings: settings
+                )
+                let detectedLang = TranslationLanguageResolver.dominantLanguage(
+                    in: outcomeA.transcript,
+                    candidates: ["zh", "en"]
+                ) ?? settings.sourceLanguage
+
+                let pending = MacPendingABComparison(
+                    sessionID: sessionID,
+                    language: detectedLang,
+                    target: insertionTarget,
+                    audioRef: audioRef,
+                    learnBlocked: learnBlocked,
+                    candidateA: candidateA,
+                    candidateB: .loading(side: .trackB)
+                )
+                floatingPanel.hide(after: 0)
+                pendingABComparison = pending
+                refreshEscapeCancellationState()
+                abComparisonPanel.show(pending)
+
+                abTrackBTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        let outcomeB = try await session.finishTrackB(deadlineMS: ComposeRequest.defaultInputDeadlineMS)
+                        guard !Task.isCancelled, self.pendingABComparison?.sessionID == sessionID else {
+                            return
+                        }
+                        let candidateB = await Self.buildABCandidate(
+                            side: .trackB,
+                            outcome: outcomeB,
+                            prepared: prepared,
+                            settings: settings
+                        )
+                        if var current = self.pendingABComparison, current.sessionID == sessionID {
+                            current.candidateB = candidateB
+                            self.pendingABComparison = current
+                            self.abComparisonPanel.updateTrackB(candidateB)
+                        }
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        let failed = MacABComparisonCandidate(
+                            side: .trackB,
+                            asrText: "",
+                            polishedText: "",
+                            asrMS: 0,
+                            polishMS: 0,
+                            warnings: ["error"],
+                            draftTag: "",
+                            isLoading: false,
+                            failure: VeloraErrorPresenter.message(for: error)
+                        )
+                        if var current = self.pendingABComparison, current.sessionID == sessionID {
+                            current.candidateB = failed
+                            self.pendingABComparison = current
+                            self.abComparisonPanel.updateTrackB(failed)
+                        }
+                    }
+                }
+            } catch is CancellationError {
+                session.cancel()
+                return
+            } catch {
+                session.cancel()
+                floatingPanel.show(
+                    MacFloatingStatus(
+                        phase: .error,
+                        title: "A/B 对比失败",
+                        detail: VeloraErrorPresenter.message(for: error),
+                        startedAt: nil
+                    )
+                )
+            }
+        }
+        refreshEscapeCancellationState()
+    }
+
+    private static func buildABCandidate(
+        side: MacABSide,
+        outcome: MacSpeculativeSession.Outcome,
+        prepared: MacPreparedPipelineContext?,
+        settings: VeloraRuntimeSettings
+    ) async -> MacABComparisonCandidate {
+        let trimmedTranscript = outcome.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTranscript.isEmpty else {
+            return MacABComparisonCandidate(
+                side: side,
+                asrText: "",
+                polishedText: "",
+                asrMS: outcome.releaseToTranscriptMS,
+                polishMS: outcome.commitMS,
+                warnings: [outcome.failure ?? "empty_transcript"],
+                draftTag: "",
+                isLoading: false,
+                failure: outcome.failure ?? "empty_transcript"
+            )
+        }
+        let engineName = "mlx:\(MacSpeculativeEngines.shared.loadedModelName ?? SpeculativePolishAssets.modelName)"
+        let composeEngine = SpeculativeComposeEngine(
+            polishedText: outcome.polished,
+            unavailableReason: outcome.failure ?? "unavailable",
+            engineName: engineName
+        )
+        let snapshot = prepared?.snapshot ?? ContextSnapshot(
+            appBundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "",
+            windowTitle: "",
+            selectedText: "",
+            nearbyText: "",
+            mode: .input
+        )
+        let glossary = prepared?.hotwords ?? []
+        let lang = TranslationLanguageResolver.dominantLanguage(in: trimmedTranscript, candidates: ["zh", "en"])
+            ?? settings.sourceLanguage
+        let composeRes = (try? await composeEngine.compose(
+            ComposeRequest(
+                text: trimmedTranscript,
+                mode: .input,
+                sourceLanguage: lang,
+                targetLanguage: nil,
+                context: snapshot,
+                glossary: glossary
+            )
+        ))
+        let finalPolished = composeRes?.polishedText ?? (outcome.polished ?? trimmedTranscript)
+        let warnings = composeRes?.warnings ?? (outcome.failure.map { [$0] } ?? [])
+        let draftTag: String
+        if let trace = outcome.trace {
+            if trace.finalSource == "reused" {
+                draftTag = "草稿命中"
+            } else if let stats = trace.finalStats, stats.draftTokens > 0 {
+                let pct = min(100, Int((Double(stats.acceptedDraftTokens) / Double(max(1, stats.outputTokens)) * 100).rounded()))
+                draftTag = "草稿复用 \(pct)%"
+            } else {
+                draftTag = "新生成"
+            }
+        } else {
+            draftTag = ""
+        }
+        return MacABComparisonCandidate(
+            side: side,
+            asrText: trimmedTranscript,
+            polishedText: finalPolished,
+            asrMS: outcome.releaseToTranscriptMS,
+            polishMS: outcome.commitMS,
+            warnings: warnings,
+            draftTag: draftTag,
+            isLoading: false,
+            failure: outcome.failure
+        )
+    }
+
+    private func confirmABComparison(side: MacABSide, text: String) {
+        guard let pending = pendingABComparison else { return }
+        let insertText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !insertText.isEmpty else { return }
+
+        abTrackBTask?.cancel()
+        abTrackBTask = nil
+        pendingABComparison = nil
+        abComparisonPanel.hide()
+        refreshEscapeCancellationState()
+
+        let chosen = side == .trackA ? pending.candidateA : pending.candidateB
+        let outcome = MacPasteboardInserter.insert(insertText, target: pending.target)
+        switch outcome {
+        case .inserted:
+            MacSoundCue.inserted()
+            lastInsertion = MacLastInsertionRecord(
+                finalText: insertText,
+                asrText: chosen.asrText,
+                appliedEdits: [],
+                targetBundleID: pending.target?.bundleIdentifier,
+                mode: .input,
+                at: Date()
+            )
+            startUndoWatch()
+            if !pending.learnBlocked {
+                MacCorrectionJournal.recordABChoice(
+                    sessionID: pending.sessionID,
+                    winner: side,
+                    insertedText: insertText,
+                    candidateA: pending.candidateA,
+                    candidateB: pending.candidateB,
+                    targetBundleID: pending.target?.bundleIdentifier,
+                    language: pending.language,
+                    audioRef: pending.audioRef
+                )
+                MacCorrectionJournal.recordInsertion(
+                    sessionID: pending.sessionID,
+                    mode: .input,
+                    asrText: chosen.asrText,
+                    polishedText: chosen.polishedText,
+                    finalText: insertText,
+                    appliedEdits: [],
+                    targetBundleID: pending.target?.bundleIdentifier,
+                    language: pending.language,
+                    audioRef: pending.audioRef,
+                    composeObservability: MacComposeObservability(
+                        engine: "ab:\(side.rawValue)+mlx:\(MacSpeculativeEngines.shared.loadedModelName ?? SpeculativePolishAssets.modelName)",
+                        durationMS: chosen.totalMS,
+                        warnings: chosen.warnings,
+                        contextSource: "ab_compare",
+                        historyHitCount: 0
+                    )
+                )
+                if let target = pending.target {
+                    postInsertObserver.begin(
+                        MacPostInsertObserver.PendingObservation(
+                            sessionID: pending.sessionID,
+                            mode: .input,
+                            insertedText: insertText,
+                            asrText: chosen.asrText,
+                            polishedText: chosen.polishedText,
+                            appliedEdits: [],
+                            targetPID: target.processIdentifier,
+                            targetBundleID: target.bundleIdentifier,
+                            language: pending.language
+                        )
+                    )
+                }
+            }
+            floatingPanel.show(
+                MacFloatingStatus(
+                    phase: .inserted,
+                    title: "已上屏 · \(side.label)",
+                    detail: "松手 \(chosen.totalMS)ms · \(insertText.oneLinePreview(maxLength: 84))",
+                    startedAt: nil
+                )
+            )
+            floatingPanel.hide(after: 1.2)
+        case .copiedNeedsAccessibility:
+            floatingPanel.show(
+                MacFloatingStatus(phase: .review, title: "已复制，等待授权", detail: "请开启无障碍权限", startedAt: nil)
+            )
+        case .targetUnavailable:
+            floatingPanel.show(
+                MacFloatingStatus(phase: .review, title: "目标应用不可用，已复制", detail: insertText.oneLinePreview(maxLength: 72), startedAt: nil)
+            )
+        case .failedToWrite:
+            floatingPanel.show(
+                MacFloatingStatus(phase: .error, title: "上屏失败", detail: "pasteboard_write_failed", startedAt: nil)
+            )
+        }
+    }
+
+    private func dismissABComparison() {
+        abTrackBTask?.cancel()
+        abTrackBTask = nil
+        if let audioRef = pendingABComparison?.audioRef {
+            MacAudioClipVault.remove(reference: audioRef)
+        }
+        pendingABComparison = nil
+        abComparisonPanel.hide()
         refreshEscapeCancellationState()
     }
 

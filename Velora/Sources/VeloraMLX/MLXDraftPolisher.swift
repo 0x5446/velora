@@ -204,8 +204,10 @@ public final class MLXDraftPolisher: DraftPolisher, LocalV6Translator, LocalV6Co
             onPartial: onPartial
         )
         let state = decodeState
-        return try await container.perform { context in
-            try Self.generate(request, context: context, state: state)
+        return try await MLXExecutionGate.shared.withExclusiveAccess {
+            try await container.perform { context in
+                try Self.generate(request, context: context, state: state)
+            }
         }
     }
 

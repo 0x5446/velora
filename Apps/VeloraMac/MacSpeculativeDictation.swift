@@ -4,23 +4,78 @@ import VeloraMLX
 import VeloraQwenASR
 import VeloraXASR
 
-/// Input-mode speculative & two-pass hybrid path:
-/// - Pass 1 (live HUD captions): in-process X-ASR streaming on CPU
-/// - Pass 2 (final high-accuracy ASR on release, when Qwen3-ASR is enabled & installed):
-///   native Swift MLX `Qwen3-ASR-0.6B-8bit` on in-memory 16 kHz PCM (skips X-ASR 1.5s tail padding)
-/// - Pass 3 (polish / translate / command): resident `MLXDraftPolisher` (v6/v7 4B-6bit or 1.7B-8bit)
-/// When Qwen3-ASR is disabled or absent, falls back seamlessly to X-ASR + RollingComposer.
+/// User-selectable ASR + Speculative Polish architecture mode:
+/// - `xasr`: Pure streaming X-ASR + rolling speculative polish (v7 4B/1.7B).
+/// - `qwen3Chunked`: Pure pause-chunked (pseudo-streaming) Qwen3-ASR + rolling speculative polish.
+/// - `abCompare`: Runs both pure pipelines side-by-side on every dictation and opens
+///   a split A/B comparison card so the user can compare quality & latency directly.
+enum MacASRArchitectureMode: String, CaseIterable, Identifiable, Sendable {
+    case xasr
+    case qwen3Chunked
+    case abCompare
+
+    var id: String { rawValue }
+
+    static let defaultsKey = "velora.asr.architectureMode.v1"
+
+    var displayName: String {
+        switch self {
+        case .xasr: return "X-ASR 流式"
+        case .qwen3Chunked: return "Qwen3-ASR 分句"
+        case .abCompare: return "A/B 分屏对比"
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .xasr: return "X-ASR"
+        case .qwen3Chunked: return "Qwen3 分句"
+        case .abCompare: return "A/B 对比"
+        }
+    }
+
+    var descriptionText: String {
+        switch self {
+        case .xasr:
+            return "纯流式 X-ASR 实时识别 + 说话期投机抢跑润色，延迟最低，质量主要靠 v7 润色模型纠错。"
+        case .qwen3Chunked:
+            return "纯 Qwen3-ASR 按停顿自动分句转写 + 说话期投机抢跑润色，兼顾高精度与分句低延迟。"
+        case .abCompare:
+            return "同时运行「X-ASR 流式」与「Qwen3-ASR 分句」两套独立方案，松手后左右分屏对比成稿与耗时，并记录你的偏好选择。"
+        }
+    }
+
+    var needsQwenASR: Bool {
+        self != .xasr
+    }
+
+    static var current: MacASRArchitectureMode {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+                  let parsed = MacASRArchitectureMode(rawValue: raw) else {
+                return .abCompare
+            }
+            return parsed
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
+    }
+}
+
+/// Speculative polish & ASR engine settings.
 enum MacSpeculativePolishSettings {
     static let enabledKey = "velora.speculativePolish.enabled"
     static let modelProfileKey = SpeculativePolishProfile.defaultsKey
-    static let qwenASREnabledKey = "velora.qwenASR.enabled"
+    static let asrModeKey = MacASRArchitectureMode.defaultsKey
 
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
     }
 
-    static var isQwenASREnabled: Bool {
-        UserDefaults.standard.object(forKey: qwenASREnabledKey) as? Bool ?? true
+    static var asrArchitectureMode: MacASRArchitectureMode {
+        get { MacASRArchitectureMode.current }
+        set { MacASRArchitectureMode.current = newValue }
     }
 
     static var modelProfile: SpeculativePolishProfile {
@@ -37,9 +92,7 @@ enum MacSpeculativePolishSettings {
     }
 }
 
-/// The resident recognizer, optional Pass-2 Qwen3-ASR transcriber, and MLX polisher.
-/// Loaded once in the background; sessions are offered as soon as X-ASR + polisher
-/// finish loading, and automatically upgrade to Two-Pass Hybrid ASR once Qwen3-ASR is warm.
+/// Resident recognizers (X-ASR & optional Qwen3-ASR) and MLX polisher.
 final class MacSpeculativeEngines: @unchecked Sendable {
     static let shared = MacSpeculativeEngines()
     static let didChangeNotification = Notification.Name("velora.speculativeEngines.didChange")
@@ -54,19 +107,15 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     private var isReloading = false
     private var isLoadingQwen = false
 
-    /// Both core speculative models are installed (file checks only, nothing is loaded).
     static var assetsAvailable: Bool {
         XASRRecognizer.Configuration.resolvedDefault() != nil
             && SpeculativePolishAssets.resolvedModelDirectory(profile: MacSpeculativePolishSettings.modelProfile) != nil
     }
 
-    /// True when local `Qwen3-ASR-0.6B-8bit` MLX weights exist on disk.
     static var qwenASRAssetsAvailable: Bool {
         Qwen3ASRTranscriber.Configuration.resolvedDefault() != nil
     }
 
-    /// Loads X-ASR and the polisher for the currently selected profile, then prefills
-    /// the system prompt and warms Qwen3-ASR (if enabled & installed).
     func prewarm() {
         let targetProfile = MacSpeculativePolishSettings.modelProfile
         lock.lock()
@@ -82,9 +131,6 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Hot-swaps the MLX polish model to match `MacSpeculativePolishSettings.modelProfile`
-    /// without restarting the app or reloading X-ASR. Releases the old model's
-    /// weights and GPU cache first so 4B + 1.7B never sit resident simultaneously.
     func reloadForCurrentProfile() {
         let targetProfile = MacSpeculativePolishSettings.modelProfile
         lock.lock()
@@ -100,9 +146,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Applies changes to `MacSpeculativePolishSettings.isQwenASREnabled` live.
-    func reloadQwenASRSetting() {
-        if MacSpeculativePolishSettings.isQwenASREnabled {
+    /// Loads or releases Qwen3-ASR live when the user switches the 3-way ASR architecture mode.
+    func reloadASRArchitectureMode() {
+        if MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR {
             prewarmQwenASRIfNeeded()
         } else {
             lock.withLock {
@@ -112,8 +158,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 isLoadingQwen = false
             }
             MLXDraftPolisher.clearGPUCache()
-            postDidChange()
         }
+        postDidChange()
     }
 
     private func startLoadLocked(profile targetProfile: SpeculativePolishProfile, clearCacheFirst: Bool = false) {
@@ -158,8 +204,6 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                     self.isReloading = false
                 }
                 postDidChange()
-                // Sequentially prewarm Pass-2 Qwen3-ASR after polisher prewarm so
-                // Metal shader compilation never overlaps.
                 prewarmQwenASRIfNeeded()
             } catch is CancellationError {
                 lock.withLock {
@@ -179,7 +223,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     private func prewarmQwenASRIfNeeded() {
-        guard MacSpeculativePolishSettings.isQwenASREnabled else { return }
+        guard MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR else { return }
         guard let config = Qwen3ASRTranscriber.Configuration.resolvedDefault() else { return }
         let shouldStart: Bool = lock.withLock {
             if qwenASR != nil || qwenLoadTask != nil { return false }
@@ -199,7 +243,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                     "qwen3-asr: ready model=\(config.modelDirectory.lastPathComponent) prewarm=\(Int(Date().timeIntervalSince(start) * 1_000))ms"
                 )
                 lock.withLock {
-                    if MacSpeculativePolishSettings.isQwenASREnabled {
+                    if MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR {
                         self.qwenASR = transcriber
                     }
                     self.qwenLoadTask = nil
@@ -229,22 +273,18 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         }
     }
 
-    /// True while a polish model load or profile switch is in flight.
     var isLoadingModel: Bool {
         lock.withLock { isReloading }
     }
 
-    /// True while Pass-2 Qwen3-ASR is loading/prewarming.
     var isLoadingQwenASR: Bool {
         lock.withLock { isLoadingQwen }
     }
 
-    /// True when Pass-2 Qwen3-ASR is resident and active.
     var isQwenASRReady: Bool {
-        lock.withLock { qwenASR != nil && MacSpeculativePolishSettings.isQwenASREnabled }
+        lock.withLock { qwenASR != nil && MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR }
     }
 
-    /// Short display name of the loaded Qwen3-ASR model (e.g. "Qwen3-ASR 1.7B").
     var qwenASRDisplayName: String {
         lock.withLock {
             qwenASR?.configuration.shortDisplayName
@@ -253,35 +293,71 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         }
     }
 
-    /// Name of the loaded polish model directory (resolved through symlink for observability), or nil while loading.
     var loadedModelName: String? {
         lock.withLock { polisher?.configuration.modelDirectory.resolvingSymlinksInPath().lastPathComponent }
     }
 
-    /// Profile currently resident in memory, or nil while loading.
     var activeProfile: SpeculativePolishProfile? {
         lock.withLock { loadedProfile }
     }
 
-    /// True when the loaded MLX model carries `velora_format.txt = v6` or `v7` and thus
-    /// supports translate and command modes in-process.
     var supportsV6Modes: Bool {
         lock.withLock { polisher?.supportsV6Modes ?? false }
     }
 
-    /// A new dictation / two-step-translate session, or nil while the engines are not ready.
+    /// True when dictation should launch the side-by-side A/B comparison session.
+    var shouldUseABCompareForDictation: Bool {
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        guard mode == .abCompare else { return false }
+        return lock.withLock { recognizer != nil && qwenASR != nil && polisher != nil }
+    }
+
+    /// Single-pipeline session (used for `.xasr`, `.qwen3Chunked`, and Translate Step-1).
     func makeSession(
         hotwords: [String] = [],
         context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacSpeculativeSession? {
-        let engines = lock.withLock {
-            (recognizer, polisher, MacSpeculativePolishSettings.isQwenASREnabled ? qwenASR : nil)
+        let engines = lock.withLock { (recognizer, qwenASR, polisher) }
+        guard let xasr = engines.0, let polisher = engines.2 else { return nil }
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        if mode != .xasr, let qwen = engines.1 {
+            let chunked = ChunkedQwenASRRecognizer(transcriber: qwen)
+            return MacSpeculativeSession(
+                engineLabel: "qwen3_chunked",
+                startStream: { chunked.start(sampleRate: 16_000, hotwords: hotwords) },
+                acceptSamples: { chunked.accept(samples: $0) },
+                finishASR: { await chunked.finish() },
+                cancelASR: { chunked.cancel() },
+                polisher: polisher,
+                context: context,
+                onPartial: onPartial
+            )
         }
-        guard let recognizer = engines.0, let polisher = engines.1 else { return nil }
         return MacSpeculativeSession(
-            recognizer: recognizer,
-            qwenASR: engines.2,
+            engineLabel: "xasr",
+            startStream: { xasr.start(sampleRate: 16_000, hotwords: hotwords) },
+            acceptSamples: { xasr.accept(samples: $0) },
+            finishASR: { await xasr.finish() },
+            cancelASR: {},
+            polisher: polisher,
+            context: context,
+            onPartial: onPartial
+        )
+    }
+
+    /// Dual-pipeline side-by-side A/B session comparing pure Streaming X-ASR
+    /// against pure Pause-Chunked Qwen3-ASR (both with speculative rolling polish).
+    func makeABComparisonSession(
+        hotwords: [String] = [],
+        context: PolishContext = PolishContext(),
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) -> MacABComparisonSession? {
+        let engines = lock.withLock { (recognizer, qwenASR, polisher) }
+        guard let xasr = engines.0, let qwen = engines.1, let polisher = engines.2 else { return nil }
+        return MacABComparisonSession(
+            xasr: xasr,
+            qwenASR: qwen,
             polisher: polisher,
             hotwords: hotwords,
             context: context,
@@ -289,20 +365,19 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         )
     }
 
-    /// A new command-mode session (streaming X-ASR HUD while speaking, then optional
-    /// Qwen3-ASR Pass-2 + v6/v7 command call on release).
+    /// Command-mode session (uses pause-chunked Qwen3-ASR when active, else X-ASR).
     func makeCommandSession(
         selection: String,
         hotwords: [String] = [],
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacCommandSession? {
-        let engines = lock.withLock {
-            (recognizer, polisher, MacSpeculativePolishSettings.isQwenASREnabled ? qwenASR : nil)
-        }
-        guard let recognizer = engines.0, let polisher = engines.1, polisher.supportsV6Modes else { return nil }
+        let engines = lock.withLock { (recognizer, qwenASR, polisher) }
+        guard let xasr = engines.0, let polisher = engines.2, polisher.supportsV6Modes else { return nil }
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        let chunked = (mode != .xasr ? engines.1.map { ChunkedQwenASRRecognizer(transcriber: $0) } : nil)
         return MacCommandSession(
-            recognizer: recognizer,
-            qwenASR: engines.2,
+            xasr: xasr,
+            chunkedQwen: chunked,
             polisher: polisher,
             selection: selection,
             hotwords: hotwords,
@@ -310,11 +385,12 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         )
     }
 
-    /// Step-2 translation on the loaded v6/v7 MLX model (supports live streaming). Returns nil when not ready or not v6/v7.
+    /// Step-2 translation on the loaded v6/v7 MLX model (supports live streaming).
     func translate(
         text: String,
         sourceLanguage: String,
         targetLanguage: String,
+        terms: [String] = [],
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PolishResult? {
         let polisher = lock.withLock { self.polisher }
@@ -323,13 +399,13 @@ final class MacSpeculativeEngines: @unchecked Sendable {
             text: text,
             sourceLanguage: sourceLanguage,
             targetLanguage: targetLanguage,
+            terms: terms,
             onPartial: onPartial
         )
     }
 }
 
-/// One command-mode dictation: streams X-ASR for live HUD captions while speaking,
-/// then runs Pass-2 Qwen3-ASR (when ready) + v6/v7 command prompt on release.
+/// Command-mode dictation backed by either pure X-ASR or pure pause-chunked Qwen3-ASR.
 final class MacCommandSession: @unchecked Sendable {
     struct Outcome: Sendable {
         var instruction: String
@@ -339,92 +415,56 @@ final class MacCommandSession: @unchecked Sendable {
         var commandMS: Int
     }
 
-    /// Max buffered 16 kHz mono audio (120 seconds ≈ 7.6 MB).
-    private static let maxBufferedSamples = 16_000 * 120
-
-    private let recognizer: XASRRecognizer
-    private let qwenASR: Qwen3ASRTranscriber?
+    private let acceptSamples: @Sendable ([Float]) -> Void
+    private let finishASR: @Sendable () async -> String
+    private let cancelASR: @Sendable () -> Void
     private let polisher: MLXDraftPolisher
-    private let hotwords: [String]
     private var feeder: Task<Void, Never>?
     let selection: String
     private let lock = NSLock()
-    private var audioBuffer: [Float] = []
-    private var lastXASRText = ""
     private var released: (at: Date, transcript: Task<String, Never>)?
 
     init(
-        recognizer: XASRRecognizer,
-        qwenASR: Qwen3ASRTranscriber? = nil,
+        xasr: XASRRecognizer,
+        chunkedQwen: ChunkedQwenASRRecognizer?,
         polisher: MLXDraftPolisher,
         selection: String,
         hotwords: [String] = [],
         onPartial: (@Sendable (String) -> Void)? = nil
     ) {
-        self.recognizer = recognizer
-        self.qwenASR = qwenASR
         self.polisher = polisher
         self.selection = selection
-        self.hotwords = hotwords
-        if qwenASR != nil {
-            self.audioBuffer.reserveCapacity(16_000 * 10)
+        let events: AsyncStream<StreamingRecognizerEvent>
+        if let chunkedQwen {
+            self.acceptSamples = { chunkedQwen.accept(samples: $0) }
+            self.finishASR = { await chunkedQwen.finish() }
+            self.cancelASR = { chunkedQwen.cancel() }
+            events = chunkedQwen.start(sampleRate: 16_000, hotwords: hotwords)
+        } else {
+            self.acceptSamples = { xasr.accept(samples: $0) }
+            self.finishASR = { await xasr.finish() }
+            self.cancelASR = {}
+            events = xasr.start(sampleRate: 16_000, hotwords: hotwords)
         }
-        let events = recognizer.start(sampleRate: 16_000, hotwords: hotwords)
-        let lock = self.lock
-        feeder = Task { [weak self] in
+        feeder = Task {
             for await event in events {
-                let text: String
                 switch event {
                 case .partial(let t), .confirmed(let t), .endpoint(_, let t):
-                    text = t
+                    onPartial?(t)
                 }
-                if let self, !text.isEmpty {
-                    lock.withLock { self.lastXASRText = text }
-                }
-                onPartial?(text)
             }
         }
     }
 
     func accept(_ samples: [Float]) {
-        recognizer.accept(samples: samples)
-        if qwenASR != nil {
-            lock.withLock {
-                let remaining = Self.maxBufferedSamples - audioBuffer.count
-                if remaining > 0 {
-                    if samples.count <= remaining {
-                        audioBuffer.append(contentsOf: samples)
-                    } else {
-                        audioBuffer.append(contentsOf: samples.prefix(remaining))
-                    }
-                }
-            }
-        }
+        acceptSamples(samples)
     }
 
     func release() {
         lock.withLock {
             guard released == nil else { return }
-            if let qwenASR {
-                let samples = audioBuffer
-                audioBuffer.removeAll(keepingCapacity: false)
-                let hotwords = self.hotwords
-                let fallbackText = self.lastXASRText
-                feeder?.cancel()
-                released = (Date(), Task {
-                    do {
-                        let res = try await qwenASR.transcribe(samples: samples, hotwords: hotwords)
-                        let trimmed = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty { return trimmed }
-                    } catch {
-                        await MacLearningDebugLog.log("command qwen3-asr fallback: \(error)")
-                    }
-                    return fallbackText
-                })
-            } else {
-                let recognizer = recognizer
-                released = (Date(), Task { await recognizer.finish() })
-            }
+            let finishASR = self.finishASR
+            released = (Date(), Task { await finishASR() })
         }
     }
 
@@ -432,6 +472,7 @@ final class MacCommandSession: @unchecked Sendable {
         release()
         let (releasedAt, transcriptTask) = lock.withLock { released! }
         let instruction = (await transcriptTask.value).trimmingCharacters(in: .whitespacesAndNewlines)
+        await feeder?.value
         let releaseToTranscriptMS = max(0, Int((Date().timeIntervalSince(releasedAt) * 1_000).rounded()))
         var outcome = Outcome(
             instruction: instruction,
@@ -468,23 +509,17 @@ final class MacCommandSession: @unchecked Sendable {
 
     func cancel() {
         feeder?.cancel()
-        lock.withLock {
-            audioBuffer.removeAll(keepingCapacity: false)
-        }
+        cancelASR()
     }
 }
 
-/// One dictation on the speculative / two-pass hybrid path:
-/// - With Pass-2 Qwen3-ASR active: X-ASR streams live HUD captions on CPU while
-///   16 kHz PCM buffers in RAM; on release, Qwen3-ASR transcribes immediately
-///   (zero 1.5s tail padding wait!) and passes the clean transcript to MLX polish.
-/// - Without Pass-2 Qwen3-ASR: X-ASR endpoints drive rolling MLX regenerations
-///   while speaking and `recognizer.finish()` commits with speculative draft reuse.
+/// Pure single-pipeline speculative dictation session: works identically for
+/// either `XASRRecognizer` (streaming) or `ChunkedQwenASRRecognizer` (pause-chunked).
+/// Both drive `RollingComposer` speculative polish during speech and verify drafts on release.
 final class MacSpeculativeSession: @unchecked Sendable {
     struct Outcome: Sendable {
-        /// Final transcript; empty when nothing was recognized.
+        var asrEngine: String
         var transcript: String
-        /// Polished text, nil when the composer failed or missed the deadline.
         var polished: String?
         var failure: String?
         var releaseToTranscriptMS: Int
@@ -492,123 +527,67 @@ final class MacSpeculativeSession: @unchecked Sendable {
         var trace: RollingComposer.Trace?
     }
 
-    /// Max buffered 16 kHz mono audio (120 seconds ≈ 7.6 MB).
-    private static let maxBufferedSamples = 16_000 * 120
-
-    private let recognizer: XASRRecognizer
-    private let qwenASR: Qwen3ASRTranscriber?
+    let engineLabel: String
+    private let acceptSamples: @Sendable ([Float]) -> Void
+    private let finishASR: @Sendable () async -> String
+    private let cancelASR: @Sendable () -> Void
     private let composer: RollingComposer
-    private let hotwords: [String]
     private var feeder: Task<Void, Never>?
     private let lock = NSLock()
-    private var audioBuffer: [Float] = []
-    private var lastXASRText = ""
     private var released: (at: Date, transcript: Task<String, Never>)?
 
     init(
-        recognizer: XASRRecognizer,
-        qwenASR: Qwen3ASRTranscriber? = nil,
+        engineLabel: String,
+        startStream: () -> AsyncStream<StreamingRecognizerEvent>,
+        acceptSamples: @escaping @Sendable ([Float]) -> Void,
+        finishASR: @escaping @Sendable () async -> String,
+        cancelASR: @escaping @Sendable () -> Void,
         polisher: any DraftPolisher,
-        hotwords: [String] = [],
         context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) {
-        self.recognizer = recognizer
-        self.qwenASR = qwenASR
-        self.hotwords = hotwords
+        self.engineLabel = engineLabel
+        self.acceptSamples = acceptSamples
+        self.finishASR = finishASR
+        self.cancelASR = cancelASR
         let composer = RollingComposer(polisher: polisher, context: context)
         self.composer = composer
-        let twoPass = qwenASR != nil
-        if twoPass {
-            self.audioBuffer.reserveCapacity(16_000 * 15)
-        }
-        let events = recognizer.start(sampleRate: 16_000, hotwords: hotwords)
-        let lock = self.lock
-        feeder = Task { [weak self] in
+        let events = startStream()
+        feeder = Task {
             for await event in events {
                 switch event {
                 case .partial(let text):
-                    if let self, !text.isEmpty { lock.withLock { self.lastXASRText = text } }
                     onPartial?(text)
                 case .confirmed(let text):
-                    if let self, !text.isEmpty { lock.withLock { self.lastXASRText = text } }
                     onPartial?(text)
                 case .endpoint(_, let text):
-                    if let self, !text.isEmpty { lock.withLock { self.lastXASRText = text } }
                     onPartial?(text)
-                    // Only run rolling MLX polish during speech when Pass-2 Qwen3-ASR
-                    // is NOT active (prevents Metal contention & wasted GPU work).
-                    if !twoPass {
-                        await composer.onEndpoint(text)
-                    }
+                    await composer.onEndpoint(text)
                 }
             }
         }
     }
 
-    /// 16 kHz mono frames from `MacAudioCaptureService` (audio thread).
     func accept(_ samples: [Float]) {
-        recognizer.accept(samples: samples)
-        if qwenASR != nil {
-            lock.withLock {
-                let remaining = Self.maxBufferedSamples - audioBuffer.count
-                if remaining > 0 {
-                    if samples.count <= remaining {
-                        audioBuffer.append(contentsOf: samples)
-                    } else {
-                        audioBuffer.append(contentsOf: samples.prefix(remaining))
-                    }
-                }
-            }
-        }
+        acceptSamples(samples)
     }
 
-    /// Key release, right after the capture service delivered its last
-    /// frames: kicks Pass-2 Qwen3-ASR immediately (0 ms tail padding) or
-    /// finishes X-ASR streaming. Idempotent.
     func release() {
         lock.withLock {
             guard released == nil else { return }
-            if let qwenASR {
-                let samples = audioBuffer
-                audioBuffer.removeAll(keepingCapacity: false)
-                let hotwords = self.hotwords
-                let fallbackText = self.lastXASRText
-                feeder?.cancel()
-                released = (Date(), Task {
-                    do {
-                        let res = try await qwenASR.transcribe(samples: samples, hotwords: hotwords)
-                        let trimmed = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        await MacLearningDebugLog.log(
-                            "qwen3-asr: dur=\(String(format: "%.2f", Double(samples.count) / 16_000))s total=\(Int(res.totalMS))ms (mel=\(Int(res.melMS)) enc=\(Int(res.encodeMS)) pre=\(Int(res.prefillMS)) dec=\(Int(res.decodeMS))) lang=\(res.language ?? "-")"
-                        )
-                        if !trimmed.isEmpty {
-                            return trimmed
-                        }
-                    } catch {
-                        await MacLearningDebugLog.log("qwen3-asr failed, falling back to X-ASR: \(error)")
-                    }
-                    return fallbackText
-                })
-            } else {
-                let recognizer = recognizer
-                released = (Date(), Task { await recognizer.finish() })
-            }
+            let finishASR = self.finishASR
+            released = (Date(), Task { await finishASR() })
         }
     }
 
-    /// Final transcript and committed polish. Never throws for engine
-    /// failures: those come back as `failure` so the caller can fall back.
-    /// Throws only when the calling task is cancelled.
     func finish(deadlineMS: Int) async throws -> Outcome {
         release()
         let (releasedAt, transcriptTask) = lock.withLock { released! }
         let transcript = await transcriptTask.value
-        if qwenASR == nil {
-            await feeder?.value
-        }
+        await feeder?.value
         let releaseToTranscriptMS = Self.elapsedMS(since: releasedAt)
         var outcome = Outcome(
+            asrEngine: engineLabel,
             transcript: transcript,
             failure: nil,
             releaseToTranscriptMS: releaseToTranscriptMS,
@@ -621,9 +600,6 @@ final class MacSpeculativeSession: @unchecked Sendable {
         }
 
         let commitStart = Date()
-        // Scale the polish deadline with transcript length so long 30-90s
-        // monologues (200-600+ chars) never time out 400ms before 4B finishes
-        // and fall back to raw unpolished ASR.
         let effectiveDeadlineMS = max(deadlineMS, min(20_000, 3_000 + transcript.count * 25))
         do {
             let composer = composer
@@ -650,17 +626,84 @@ final class MacSpeculativeSession: @unchecked Sendable {
         return outcome
     }
 
-    /// Recording cancelled: stop regenerations and release buffered PCM.
     func cancel() {
         feeder?.cancel()
-        lock.withLock {
-            audioBuffer.removeAll(keepingCapacity: false)
-        }
+        cancelASR()
         let composer = composer
         Task { await composer.cancel() }
     }
 
     private static func elapsedMS(since start: Date) -> Int {
         max(0, Int((Date().timeIntervalSince(start) * 1_000).rounded()))
+    }
+}
+
+/// Runs Track A (pure Streaming X-ASR + RollingComposer) and Track B (pure
+/// Pause-Chunked Qwen3-ASR + RollingComposer) on the exact same live audio stream.
+///
+/// On key release:
+/// 1. `finishTrackA` completes Track A first with uncontended GPU access so its
+///    latency is authentic, allowing the Split A/B Review Card to appear right away.
+/// 2. `finishTrackB` then flushes Track B's final tail chunk + speculative polish
+///    commit, timed strictly from the start of Track B's release step so both sides
+///    display fair, uncontended latencies.
+final class MacABComparisonSession: @unchecked Sendable {
+    private let trackA: MacSpeculativeSession
+    private let trackB: MacSpeculativeSession
+
+    init(
+        xasr: XASRRecognizer,
+        qwenASR: Qwen3ASRTranscriber,
+        polisher: any DraftPolisher,
+        hotwords: [String] = [],
+        context: PolishContext = PolishContext(),
+        onPartial: (@Sendable (String) -> Void)? = nil
+    ) {
+        self.trackA = MacSpeculativeSession(
+            engineLabel: "xasr",
+            startStream: { xasr.start(sampleRate: 16_000, hotwords: hotwords) },
+            acceptSamples: { xasr.accept(samples: $0) },
+            finishASR: { await xasr.finish() },
+            cancelASR: {},
+            polisher: polisher,
+            context: context,
+            onPartial: onPartial
+        )
+        let chunked = ChunkedQwenASRRecognizer(transcriber: qwenASR)
+        self.trackB = MacSpeculativeSession(
+            engineLabel: "qwen3_chunked",
+            startStream: { chunked.start(sampleRate: 16_000, hotwords: hotwords) },
+            acceptSamples: { chunked.accept(samples: $0) },
+            finishASR: { await chunked.finish() },
+            cancelASR: { chunked.cancel() },
+            polisher: polisher,
+            context: context,
+            onPartial: nil
+        )
+    }
+
+    func accept(_ samples: [Float]) {
+        trackA.accept(samples)
+        trackB.accept(samples)
+    }
+
+    /// Starts Track A release immediately (keeps Track B's tail flush until after A finishes
+    /// so neither side distorts the other's release-to-ready timing).
+    func releaseTrackA() {
+        trackA.release()
+    }
+
+    func finishTrackA(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
+        try await trackA.finish(deadlineMS: deadlineMS)
+    }
+
+    func finishTrackB(deadlineMS: Int) async throws -> MacSpeculativeSession.Outcome {
+        trackB.release()
+        return try await trackB.finish(deadlineMS: deadlineMS)
+    }
+
+    func cancel() {
+        trackA.cancel()
+        trackB.cancel()
     }
 }

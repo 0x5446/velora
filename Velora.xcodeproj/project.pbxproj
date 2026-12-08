@@ -21,6 +21,7 @@
 		566DD99FE1EB07DA8EF3F889 /* MacPostInsertObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C9F6F2F566A29E56B1D054A /* MacPostInsertObserver.swift */; };
 		59E191E34855C5CFEFD0C4EE /* MacCorrectionJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C469D885F983D6C951AA5084 /* MacCorrectionJournal.swift */; };
 		5DECED7B0FBEA40879CA2A47 /* MacDebugBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D772ED98747838477FB5BB9 /* MacDebugBridge.swift */; };
+		6DE879AF4B64EE7E9060063F /* MacABComparisonPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70E6F0B2A5A5A4B9D88E4A6 /* MacABComparisonPanel.swift */; };
 		6EBA2CDEB1AC284201E639F2 /* MacDeveloperMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6C8E65D51FB96316F97CCE /* MacDeveloperMode.swift */; };
 		7BDE14E09C2A22BF7AF5F949 /* VeloraQwenASR in Frameworks */ = {isa = PBXBuildFile; productRef = 4D4C24618D1188504325C55E /* VeloraQwenASR */; };
 		85DDBE30B56A24CD8CE35C89 /* Velora in Frameworks */ = {isa = PBXBuildFile; productRef = 35D51D794D7565B1D8BD86C3 /* Velora */; };
@@ -85,6 +86,7 @@
 		B0BEF0EA858F46422D0CEDE3 /* MacGlobalHotKeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGlobalHotKeyCenter.swift; sourceTree = "<group>"; };
 		B3392DF2BE8717E42BB56D4B /* PrototypePipelineViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypePipelineViewModel.swift; sourceTree = "<group>"; };
 		B4D3ADD4196E337B158ED0C1 /* VeloraKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VeloraKeyboard.entitlements; sourceTree = "<group>"; };
+		B70E6F0B2A5A5A4B9D88E4A6 /* MacABComparisonPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacABComparisonPanel.swift; sourceTree = "<group>"; };
 		B8B7EAE81CD7DA05DD8A5A75 /* MacLearningSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLearningSettings.swift; sourceTree = "<group>"; };
 		C469D885F983D6C951AA5084 /* MacCorrectionJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCorrectionJournal.swift; sourceTree = "<group>"; };
 		CA10A53132B4BA9DF8EF533A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -150,6 +152,7 @@
 			children = (
 				CA10A53132B4BA9DF8EF533A /* Assets.xcassets */,
 				73A098DC95318E22319D318D /* Info.plist */,
+				B70E6F0B2A5A5A4B9D88E4A6 /* MacABComparisonPanel.swift */,
 				CCF9508183F2A496ACF0CDB7 /* MacAppStyleStore.swift */,
 				2165A353946CBC91093C95AD /* MacClipboardAndInsertion.swift */,
 				C469D885F983D6C951AA5084 /* MacCorrectionJournal.swift */,
@@ -358,6 +361,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6DE879AF4B64EE7E9060063F /* MacABComparisonPanel.swift in Sources */,
 				EF1C74C4AEDEA8232598F2D0 /* MacAppStyleStore.swift in Sources */,
 				07D70D5901F032D2AB72B299 /* MacClipboardAndInsertion.swift in Sources */,
 				59E191E34855C5CFEFD0C4EE /* MacCorrectionJournal.swift in Sources */,
