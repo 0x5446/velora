@@ -1155,12 +1155,13 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
             return []
         }
         var violations: [String] = []
-        let allowNumericChange = containsSelfRepairSignal(source)
-        if !missingProtectedLiterals(
-            source: source,
-            output: output,
-            includeNumbers: !allowNumericChange
-        ).isEmpty {
+        let hasSelfRepair = containsSelfRepairSignal(source)
+        if !hasSelfRepair,
+           !missingProtectedLiterals(
+               source: source,
+               output: output,
+               includeNumbers: true
+           ).isEmpty {
             violations.append("protected_literal_loss")
         }
 
@@ -1209,7 +1210,7 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
             #"(?<![A-Za-z0-9_])--?[A-Za-z][A-Za-z0-9_-]*"#,
             #"(?:~|\.{0,2})?/[A-Za-z0-9_./\-]+"#,
             #"\b[A-Za-z_][A-Za-z0-9_]*(?:[._:/\-][A-Za-z0-9_./:\-]+)+\b"#,
-            #"\b(?:[A-Z]{2,}[A-Z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*|[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b"#,
+            #"\b(?:[A-Z]{3,}[A-Z0-9]*|[A-Z][A-Z0-9]*\d[A-Z0-9]*|[a-z]+[A-Z][A-Za-z0-9]*|[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b"#,
         ]
         if includeNumbers {
             patterns.append(#"(?<![A-Za-z0-9_])\d+(?:[.,:/\-]\d+)*(?:%|ms|s|GB|MB|KB)?"#)
@@ -1229,6 +1230,7 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
                 }
                 if !literal.isEmpty,
                    !Self.isPlainHyphenatedEnglishWord(literal),
+                   !Self.isDiscourseOrCommonUppercaseWord(literal),
                    seen.insert(literal).inserted {
                     result.append(literal)
                 }
@@ -1265,6 +1267,20 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
             }
         }
         return true
+    }
+
+    /// Spoken fillers and common English discourse words that ASR may emit in
+    /// ALL-CAPS (`OK`, `OKAY`, `UMM`, `WAIT`, `YES`, `THE`, etc.). Dropping or
+    /// re-casing these during polish is expected, never a literal-loss failure.
+    private static let ignoredUppercaseWords: Set<String> = [
+        "OK", "OKAY", "OH", "UM", "UMM", "UH", "UHH", "AH", "AHH", "ER", "HM", "HMM",
+        "NO", "YES", "YEA", "YEAH", "YEP", "NOPE", "SO", "WELL", "WAIT", "HEY", "HI",
+        "BYE", "LOL", "OMG", "THE", "AND", "FOR", "NOT", "ALL", "BUT", "YOU", "ARE",
+        "CAN", "NOW", "JUST", "LIKE", "RIGHT", "SURE", "FINE", "COOL", "GOOD",
+    ]
+
+    private static func isDiscourseOrCommonUppercaseWord(_ literal: String) -> Bool {
+        ignoredUppercaseWords.contains(literal.uppercased())
     }
 
     static func containsSelfRepairSignal(_ text: String) -> Bool {

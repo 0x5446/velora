@@ -489,4 +489,21 @@ private func inputRequest(_ text: String, glossary: [HotwordCandidate] = []) -> 
         )
     )
     #expect(hallucinationResult.warnings.contains("compose_polished_guard:excessive_rewrite"))
+
+    // 4. Spoken discourse opener ("OK，") dropped during list formatting must NEVER trigger protected_literal_loss.
+    let okListEngine = SpeculativeComposeEngine(
+        polishedText: "接下来我说三点：\n1. 对华鹰派，我们一般用 China Hawk 来表示。\n2. 黄仁勋在科技公司 CEO 里很有名。\n3. 我们看一下事态后续发展。"
+    )
+    let okListResult = try await okListEngine.compose(
+        ComposeRequest(
+            text: "OK，接下来我说三点啊。第一点呢，对华鹰派呢，我们一般用 China Hawk 来表示。第二点呢，黄仁勋在科技公司 CEO 里很有名。第三呢，我们看一下事态后续发展。",
+            mode: .input,
+            sourceLanguage: "zh",
+            targetLanguage: nil,
+            context: ContextSnapshot(appBundle: "com.googlecode.iterm2", windowTitle: "", selectedText: "", nearbyText: "", mode: .input),
+            glossary: []
+        )
+    )
+    #expect(okListResult.warnings.isEmpty)
+    #expect(okListResult.polishedText.contains("1. 对华鹰派"))
 }
