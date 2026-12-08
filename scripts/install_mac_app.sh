@@ -9,7 +9,12 @@ BUILT_APP="$DERIVED/Build/Products/Release/Velora.app"
 TARGET_APP="/Applications/Velora.app"
 
 cd "$ROOT"
+GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 xcodegen generate
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.0" Apps/VeloraMac/Info.plist 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 2.0" Apps/VeloraMac/Info.plist
+/usr/libexec/PlistBuddy -c "Set :VeloraBuildCommit $GIT_SHA" Apps/VeloraMac/Info.plist 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Add :VeloraBuildCommit string $GIT_SHA" Apps/VeloraMac/Info.plist
 xcodebuild -project Velora.xcodeproj \
   -scheme Velora \
   -configuration Release \

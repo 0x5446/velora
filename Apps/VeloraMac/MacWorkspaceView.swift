@@ -1379,7 +1379,11 @@ struct MacWorkspaceView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0"
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0"
+        if let sha = Bundle.main.object(forInfoDictionaryKey: "VeloraBuildCommit") as? String, !sha.isEmpty {
+            return "\(short) (\(sha))"
+        }
+        return short
     }
 
     private func refreshAll() {
