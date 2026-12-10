@@ -122,6 +122,27 @@ struct ASRDecodeGuardTests {
         #expect(output.text == "polished:第一句，第二句")
         #expect(output.trace.finalSource == "regenerated")
     }
+
+    // MARK: - ASRDecodeGuard.stripLanguageHeader
+
+    @Test func stripLanguageHeaderHandlesLeadingWhitespaceAndTagLeaks() {
+        let clean = ASRDecodeGuard.stripLanguageHeader(from: "language Chinese<asr_text>你好世界")
+        #expect(clean.rawLanguage == "Chinese")
+        #expect(clean.transcript == "你好世界")
+
+        // Regression for real clip b7b9fd6d: leading space/newline before `language Chinese<asr_text>`.
+        let leadingWS = ASRDecodeGuard.stripLanguageHeader(from: "\n language Chinese<asr_text>现在是什么进展了？")
+        #expect(leadingWS.rawLanguage == "Chinese")
+        #expect(leadingWS.transcript == "现在是什么进展了？")
+
+        let noneLang = ASRDecodeGuard.stripLanguageHeader(from: " language None<asr_text>hello")
+        #expect(noneLang.rawLanguage == nil)
+        #expect(noneLang.transcript == "hello")
+
+        let plain = ASRDecodeGuard.stripLanguageHeader(from: "普通句子")
+        #expect(plain.rawLanguage == nil)
+        #expect(plain.transcript == "普通句子")
+    }
 }
 
 private actor OrderRecorder {

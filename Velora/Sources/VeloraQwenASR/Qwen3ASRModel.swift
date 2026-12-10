@@ -837,20 +837,14 @@ public final class Qwen3ASRModel: Module, BaseLanguageModel, @unchecked Sendable
 
     // MARK: - Language & Hotword Helpers
 
-    /// Parses `language X<asr_text>transcript` output produced by Qwen3-ASR.
+    /// Parses `language X<asr_text>transcript` output produced by Qwen3-ASR,
+    /// tolerating leading whitespace/newlines before `language `.
     public func extractLanguage(from text: String) -> (language: String?, transcript: String) {
-        let tag = "<asr_text>"
-        let prefix = "language "
-        if text.hasPrefix(prefix), let range = text.range(of: tag) {
-            let rawLang = String(text[text.index(text.startIndex, offsetBy: prefix.count) ..< range.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let transcript = String(text[range.upperBound...])
-            if rawLang.lowercased() == "none" {
-                return (nil, transcript)
-            }
-            return (Self.normalizeLanguage(rawLang, supported: config.supportLanguages), transcript)
+        let (rawLang, transcript) = ASRDecodeGuard.stripLanguageHeader(from: text)
+        guard let rawLang else {
+            return (nil, transcript)
         }
-        return (nil, text)
+        return (Self.normalizeLanguage(rawLang, supported: config.supportLanguages), transcript)
     }
 
     /// Formats hotwords with the Velora `"Keywords (use exact spelling): ..."` instruction prefix

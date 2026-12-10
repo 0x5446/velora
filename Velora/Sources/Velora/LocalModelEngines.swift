@@ -1146,7 +1146,7 @@ public struct OllamaTextIntelligenceEngine: TextIntelligenceEngine {
 
     /// Returns journal-safe reason codes only; never returns the protected
     /// user literals themselves.
-    static func preservationViolations(
+    public static func preservationViolations(
         source: String,
         output: String,
         glossary: [HotwordCandidate] = []

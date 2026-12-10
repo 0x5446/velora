@@ -78,6 +78,8 @@ struct VeloraDiagnostics {
                 report = try await v6TranslateReport(options: options)
             case "v6-command":
                 report = try await v6CommandReport(options: options)
+            case "batch-eval":
+                report = try await batchEvalReport(options: options)
             #endif
             case "--help", "-h", "help":
                 emit(
@@ -128,6 +130,7 @@ struct VeloraDiagnostics {
           VeloraDiagnostics audio-record [--seconds 2] [--output /tmp/test.caf]
           VeloraDiagnostics asr-stream AUDIO [--speed 1] [--gap-ms 350] [--chunk-ms 100] [--hotwords "A,B"] [--no-hotword-beam] [--model-dir DIR] [--quiet]
           VeloraDiagnostics dictate-replay AUDIO... [--speed 1] [--no-draft] [--gap-ms 350] [--model-dir DIR] [--polish-model-dir DIR] [--out rows.json] [--quiet]
+          VeloraDiagnostics batch-eval --manifest IN.jsonl --out OUT.jsonl [--engines xasr,qwen3] [--polish] [--polish-model-dir DIR] [--qwen-model-dir DIR] [--quiet]
         """
     }
 }

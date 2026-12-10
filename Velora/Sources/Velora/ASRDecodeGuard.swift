@@ -83,4 +83,25 @@ public enum ASRDecodeGuard {
 
         return nil
     }
+
+    /// Strips Qwen3-ASR's leading `language <Lang><asr_text>` header even when
+    /// preceded by whitespace/newlines or stray punctuation, preventing tag leaks
+    /// from reaching the polish stage and tripping `protected_literal_loss`.
+    public static func stripLanguageHeader(from rawText: String) -> (rawLanguage: String?, transcript: String) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = "<asr_text>"
+        guard let tagRange = trimmed.range(of: tag) else {
+            return (nil, trimmed)
+        }
+        let beforeTag = trimmed[..<tagRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        let afterTag = String(trimmed[tagRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let langRange = beforeTag.range(of: "language ", options: [.caseInsensitive, .backwards]) {
+            let lang = String(beforeTag[langRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if lang.isEmpty || lang.lowercased() == "none" {
+                return (nil, afterTag)
+            }
+            return (lang, afterTag)
+        }
+        return (nil, afterTag)
+    }
 }
