@@ -92,11 +92,12 @@ struct MacModelManagerView: View {
 
             Picker(MacL10n.tr("models.mirror_label"), selection: $manager.mirror) {
                 Text(MacL10n.tr("models.mirror_hf")).tag(VeloraModelMirror.huggingFace)
+                Text(MacL10n.tr("models.mirror_modelscope")).tag(VeloraModelMirror.modelScope)
                 Text(MacL10n.tr("models.mirror_china")).tag(VeloraModelMirror.hfMirror)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 300)
+            .frame(maxWidth: 360)
 
             Spacer()
 
@@ -332,7 +333,7 @@ struct MacModelManagerView: View {
         case .downloading(let fraction, _, _, _, _):
             label = "\(shortModelName(id)) \(Int((fraction * 100).rounded()))%"
             color = Color.veloraAccent
-        case .verifying:
+        case .preparing, .verifying:
             label = "\(shortModelName(id)) …"
             color = Color.veloraAccent
         case .failed:
@@ -498,7 +499,7 @@ struct MacModelManagerView: View {
                             .truncationMode(.middle)
                     }
                 }
-            case .verifying(let detail):
+            case .preparing(let detail), .verifying(let detail):
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text(detail)
@@ -546,7 +547,7 @@ struct MacModelManagerView: View {
                 }
                 .controlSize(.small)
             }
-        case .downloading, .verifying:
+        case .preparing, .downloading, .verifying:
             Button(MacL10n.tr("common.cancel")) {
                 manager.cancelDownload(for: id)
             }

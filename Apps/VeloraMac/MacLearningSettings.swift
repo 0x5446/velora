@@ -3,44 +3,65 @@ import ApplicationServices
 import Carbon
 import Foundation
 
-/// Developer-mode-only breadcrumbs for the learning loop (the observer's
-/// state machine is otherwise invisible — settles, veto reasons and journal
-/// skips leave no trace). Inert unless developer mode is on. Content is
-/// limited to state-machine facts: reasons, counts, session ids — never the
-/// observed text itself.
+/// Local-only technical breadcrumbs for engine lifecycle, model loading, and
+/// learning observer state machine. Inert unless the user explicitly enables
+/// Local Diagnostic Logging (or Developer Mode). Content is strictly limited to
+/// technical state facts (timings, counts, error codes, session prefixes) —
+/// never speech audio, transcripts, clipboard contents, or window titles.
 @MainActor
 enum MacLearningDebugLog {
-    private static let url = FileManager.default
+    static let logFileURL = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Velora/debug-observer.log")
     private static let maxBytes = 512 * 1_024
 
+    static var isRecordingEnabled: Bool {
+        MacLearningSettings.diagnosticLoggingEnabled || MacDeveloperModeStore.shared.isEnabled
+    }
+
+    static var logSizeBytes: Int64 {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: logFileURL.path)[.size]) as? NSNumber else {
+            return 0
+        }
+        return size.int64Value
+    }
+
+    static func clearLog() {
+        try? FileManager.default.removeItem(at: logFileURL)
+    }
+
     static func log(_ message: @autoclosure () -> String) {
-        guard MacDeveloperModeStore.shared.isEnabled else {
+        guard isRecordingEnabled else {
             return
         }
+        let parentDir = logFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "\(stamp) \(message())\n"
-        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int,
+        if let size = (try? FileManager.default.attributesOfItem(atPath: logFileURL.path)[.size]) as? Int,
            size > maxBytes {
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: logFileURL)
         }
-        if let handle = try? FileHandle(forWritingTo: url) {
+        if let handle = try? FileHandle(forWritingTo: logFileURL) {
             handle.seekToEndOfFile()
             handle.write(Data(line.utf8))
             try? handle.close()
         } else {
-            try? Data(line.utf8).write(to: url)
+            try? Data(line.utf8).write(to: logFileURL)
         }
     }
 }
 
-/// Learning-loop preferences. Learning is on by default — the entire loop is
-/// local and inspectable — but must die instantly when switched off, so every
-/// journal write and observer start re-reads these flags.
+/// Learning-loop and local diagnostic preferences.
 enum MacLearningSettings {
     static let learningEnabledKey = "velora.learning.enabled"
     static let audioRetentionKey = "velora.learning.audioRetention"
+    static let diagnosticLoggingEnabledKey = "velora.diagnostics.localLoggingEnabled"
+
+    static var diagnosticLoggingEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: diagnosticLoggingEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: diagnosticLoggingEnabledKey) }
+    }
 
     static var learningEnabled: Bool {
         UserDefaults.standard.object(forKey: learningEnabledKey) == nil

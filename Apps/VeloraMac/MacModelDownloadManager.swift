@@ -31,6 +31,8 @@ enum MacModelInstallState: Equatable {
     /// Detected in a custom environment-configured directory (`VELORA_MODELS_DIR`).
     case installedExternal(path: String)
     case queued
+    /// Fetching remote manifest or inspecting pre-existing staged files (0% completed bytes).
+    case preparing(detail: String)
     case downloading(
         fraction: Double,
         bytesCompleted: Int64,
@@ -50,7 +52,7 @@ enum MacModelInstallState: Equatable {
 
     var isBusy: Bool {
         switch self {
-        case .queued, .downloading, .verifying: return true
+        case .queued, .preparing, .downloading, .verifying: return true
         default: return false
         }
     }
@@ -158,7 +160,7 @@ final class MacModelDownloadManager: ObservableObject {
                 total += approx
                 completed += approx
                 active += 1
-            case .queued:
+            case .queued, .preparing:
                 total += approx
                 active += 1
             case .notInstalled, .failed:
@@ -384,11 +386,11 @@ final class MacModelDownloadManager: ObservableObject {
                     destDir: destDir
                 )
             case .huggingFaceRepo(let repoID, let revision):
-                try await downloadAndInstallHuggingFaceRepo(
-                    id: id,
+                try await downloadAndInstallRemoteRepo(
+                    descriptor: descriptor,
                     runID: runID,
-                    repoID: repoID,
-                    revision: revision,
+                    hfRepoID: repoID,
+                    hfRevision: revision,
                     mirror: mirror,
                     modelsRoot: modelsRoot,
                     stagingDir: stagingDir,
@@ -447,7 +449,7 @@ final class MacModelDownloadManager: ObservableObject {
         var alreadyVerified = false
         if FileManager.default.fileExists(atPath: archiveFile.path) {
             guard isCurrentRun(runID, for: id) else { throw CancellationError() }
-            states[id] = .verifying(detail: MacL10n.tr("download.verifying_existing"))
+            states[id] = .preparing(detail: MacL10n.tr("download.verifying_existing"))
             if (try? await Self.sha256Hex(of: archiveFile)) == expectedSHA256.lowercased() {
                 alreadyVerified = true
             } else {
@@ -544,24 +546,36 @@ final class MacModelDownloadManager: ObservableObject {
         throw lastError ?? DownloadError.emptyRepository(repoID)
     }
 
-    private func downloadAndInstallHuggingFaceRepo(
-        id: VeloraModelID,
+    private func downloadAndInstallRemoteRepo(
+        descriptor: VeloraModelDescriptor,
         runID: UUID,
-        repoID: String,
-        revision: String,
+        hfRepoID: String,
+        hfRevision: String,
         mirror: VeloraModelMirror,
         modelsRoot: URL,
         stagingDir: URL,
         destDir: URL
     ) async throws {
+        let id = descriptor.id
+        let useModelScope = (mirror == .modelScope && descriptor.modelScopeRepoID != nil)
+        let effectiveMirror: VeloraModelMirror = useModelScope
+            ? .modelScope
+            : (mirror == .modelScope ? .hfMirror : mirror)
+        let activeRepoID = useModelScope ? descriptor.modelScopeRepoID! : hfRepoID
+
         guard isCurrentRun(runID, for: id) else { throw CancellationError() }
-        states[id] = .verifying(detail: MacL10n.tr("download.fetching_manifest"))
-        let treeURL = VeloraModelCatalog.treeAPIURL(repoID: repoID, revision: revision, mirror: mirror)
-        let treeData = try await fetchManifestData(url: treeURL, repoID: repoID)
+        states[id] = .preparing(detail: MacL10n.tr("download.fetching_manifest"))
+
+        let treeURL: URL = useModelScope
+            ? VeloraModelCatalog.modelScopeTreeAPIURL(repoID: activeRepoID)
+            : VeloraModelCatalog.treeAPIURL(repoID: hfRepoID, revision: hfRevision, mirror: effectiveMirror)
+        let treeData = try await fetchManifestData(url: treeURL, repoID: activeRepoID)
         guard isCurrentRun(runID, for: id) else { throw CancellationError() }
-        let remoteFiles = try VeloraModelCatalog.parseHuggingFaceTreeJSON(treeData)
+        let remoteFiles: [VeloraRemoteFile] = useModelScope
+            ? try VeloraModelCatalog.parseModelScopeTreeJSON(treeData)
+            : try VeloraModelCatalog.parseHuggingFaceTreeJSON(treeData)
         guard !remoteFiles.isEmpty else {
-            throw DownloadError.emptyRepository(repoID)
+            throw DownloadError.emptyRepository(activeRepoID)
         }
 
         let payloadDir = stagingDir.appendingPathComponent("payload", isDirectory: true)
@@ -592,7 +606,7 @@ final class MacModelDownloadManager: ObservableObject {
             if FileManager.default.fileExists(atPath: targetFile.path) {
                 let verified: Bool
                 if let expectedSHA = file.sha256 {
-                    states[id] = .verifying(detail: file.path)
+                    states[id] = .preparing(detail: file.path)
                     verified = (try? await Self.sha256Hex(of: targetFile)) == expectedSHA
                 } else if file.size > 0 {
                     let attrs = try? FileManager.default.attributesOfItem(atPath: targetFile.path)
@@ -634,9 +648,10 @@ final class MacModelDownloadManager: ObservableObject {
                     try await self.downloadAndVerifySingleRepoFile(
                         id: id,
                         runID: runID,
-                        repoID: repoID,
-                        revision: revision,
-                        mirror: mirror,
+                        repoID: activeRepoID,
+                        revision: hfRevision,
+                        mirror: effectiveMirror,
+                        useModelScope: useModelScope,
                         file: file,
                         payloadDir: payloadDir,
                         resumeDir: resumeDir,
@@ -661,7 +676,7 @@ final class MacModelDownloadManager: ObservableObject {
             let hasOnnx = ((try? FileManager.default.contentsOfDirectory(atPath: payloadDir.path)) ?? [])
                 .contains { $0.hasSuffix(".onnx") }
             guard FileManager.default.fileExists(atPath: tokensURL.path) && hasOnnx else {
-                throw DownloadError.incompleteModelBundle(repoID)
+                throw DownloadError.incompleteModelBundle(activeRepoID)
             }
             // Generate xasr_bpe.vocab if not present in the remote repo.
             let vocabURL = payloadDir.appendingPathComponent("xasr_bpe.vocab")
@@ -677,7 +692,7 @@ final class MacModelDownloadManager: ObservableObject {
             let hasWeights = ((try? FileManager.default.contentsOfDirectory(atPath: payloadDir.path)) ?? [])
                 .contains { $0.hasSuffix(".safetensors") }
             guard hasConfig && hasWeights else {
-                throw DownloadError.incompleteModelBundle(repoID)
+                throw DownloadError.incompleteModelBundle(activeRepoID)
             }
         }
 
@@ -691,6 +706,7 @@ final class MacModelDownloadManager: ObservableObject {
         repoID: String,
         revision: String,
         mirror: VeloraModelMirror,
+        useModelScope: Bool,
         file: VeloraRemoteFile,
         payloadDir: URL,
         resumeDir: URL,
@@ -699,12 +715,14 @@ final class MacModelDownloadManager: ObservableObject {
         try Task.checkCancellation()
         guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         let targetFile = payloadDir.appendingPathComponent(file.path)
-        let fileURL = VeloraModelCatalog.resolveFileURL(
-            repoID: repoID,
-            revision: revision,
-            filePath: file.path,
-            mirror: mirror
-        )
+        let fileURL: URL = useModelScope
+            ? VeloraModelCatalog.modelScopeResolveFileURL(repoID: repoID, filePath: file.path)
+            : VeloraModelCatalog.resolveFileURL(
+                repoID: repoID,
+                revision: revision,
+                filePath: file.path,
+                mirror: mirror
+            )
         let safeResumeName = "\(mirror.rawValue)_" + file.path.replacingOccurrences(of: "/", with: "_") + ".resume"
         let resumeFile = resumeDir.appendingPathComponent(safeResumeName)
 
@@ -825,7 +843,7 @@ final class MacModelDownloadManager: ObservableObject {
                     return
                 }
                 switch self.states[id] {
-                case .queued, .downloading, .verifying:
+                case .queued, .preparing, .downloading, .verifying:
                     self.states[id] = .downloading(
                         fraction: snap.fraction,
                         bytesCompleted: snap.completed,

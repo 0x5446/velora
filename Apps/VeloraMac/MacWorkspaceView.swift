@@ -98,9 +98,13 @@ struct MacWorkspaceView: View {
     @AppStorage(MacSoundFeedbackSettings.enabledKey) private var soundFeedbackEnabled = true
     @AppStorage(MacLearningSettings.learningEnabledKey) private var learningEnabled = true
     @AppStorage(MacLearningSettings.audioRetentionKey) private var retainAudioClips = false
+    @AppStorage(MacLearningSettings.diagnosticLoggingEnabledKey) private var diagnosticLoggingEnabled = false
     @State private var systemProbeStatus = ""
     @State private var vaultSizeLabel = ""
     @State private var showClearHistoryConfirm = false
+    @State private var isExportingDiagnostics = false
+    @State private var diagnosticStatusMessage = ""
+    @State private var diagnosticLogBytes: Int64 = MacLearningDebugLog.logSizeBytes
 
     private struct DictionaryQuickAddDraft: Identifiable {
         let id = UUID()
@@ -1518,6 +1522,80 @@ struct MacWorkspaceView: View {
                 Text(MacL10n.tr("settings.section.privacy_about"))
             } footer: {
                 Text(MacL10n.tr("settings.privacy_footer", appVersion))
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(MacL10n.tr("diagnostics.logging_toggle"), isOn: $diagnosticLoggingEnabled)
+                    Text(MacL10n.tr("diagnostics.logging_hint"))
+                        .font(VeloraFont.caption(11))
+                        .foregroundStyle(Color.veloraInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(MacL10n.tr("diagnostics.export_row_label"))
+                        if diagnosticLogBytes > 0 {
+                            Text(ByteCountFormatter.string(fromByteCount: diagnosticLogBytes, countStyle: .file))
+                                .font(VeloraFont.mono(10.5))
+                                .foregroundStyle(Color.veloraInkSecondary)
+                        }
+                    }
+                    Spacer()
+                    if diagnosticLogBytes > 0 {
+                        Button(MacL10n.tr("diagnostics.clear_log_button")) {
+                            MacLearningDebugLog.clearLog()
+                            diagnosticLogBytes = MacLearningDebugLog.logSizeBytes
+                            diagnosticStatusMessage = MacL10n.tr("diagnostics.log_cleared")
+                        }
+                        .controlSize(.small)
+                    }
+                    Button(isExportingDiagnostics ? MacL10n.tr("diagnostics.exporting") : MacL10n.tr("diagnostics.export_button")) {
+                        isExportingDiagnostics = true
+                        diagnosticStatusMessage = ""
+                        Task { @MainActor in
+                            defer {
+                                isExportingDiagnostics = false
+                                diagnosticLogBytes = MacLearningDebugLog.logSizeBytes
+                            }
+                            do {
+                                if let exported = try await MacDiagnosticsExporter.exportWithSavePanel() {
+                                    diagnosticStatusMessage = MacL10n.tr(
+                                        "diagnostics.export_success",
+                                        exported.destinationURL.lastPathComponent,
+                                        exported.crashReportCount
+                                    )
+                                }
+                            } catch {
+                                diagnosticStatusMessage = MacL10n.tr(
+                                    "diagnostics.export_failed",
+                                    error.localizedDescription
+                                )
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(isExportingDiagnostics)
+                    Button(MacL10n.tr("diagnostics.report_issue_button")) {
+                        NSWorkspace.shared.open(MacDiagnosticsExporter.githubIssueURL())
+                    }
+                    .controlSize(.small)
+                }
+
+                if !diagnosticStatusMessage.isEmpty {
+                    Text(diagnosticStatusMessage)
+                        .font(VeloraFont.caption(11))
+                        .foregroundStyle(Color.veloraInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text(MacL10n.tr("diagnostics.section_title"))
+            } footer: {
+                Text(MacL10n.tr("diagnostics.footer"))
+            }
+            .onAppear {
+                diagnosticLogBytes = MacLearningDebugLog.logSizeBytes
             }
 
             if developerMode.isEnabled {

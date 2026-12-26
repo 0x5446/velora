@@ -274,6 +274,244 @@
         }
       }
     },
+    "diagnostics.clear_log_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Log"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除日志"
+          }
+        }
+      }
+    },
+    "diagnostics.export_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Diagnostics…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出诊断包…"
+          }
+        }
+      }
+    },
+    "diagnostics.export_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export failed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出失败：%@"
+          }
+        }
+      }
+    },
+    "diagnostics.export_panel_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose where to save the redacted diagnostic archive. Inspect it freely before sharing."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择脱敏诊断包的保存位置，分享前可随时打开检查全部内容。"
+          }
+        }
+      }
+    },
+    "diagnostics.export_panel_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Velora Diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出 Velora 诊断包"
+          }
+        }
+      }
+    },
+    "diagnostics.export_row_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export redacted diagnostic bundle"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出脱敏诊断包"
+          }
+        }
+      }
+    },
+    "diagnostics.export_success": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %@ (crash reports: %d). Inspect before sharing."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存 %@（含崩溃报告 %d 份），分享前可自由查看内容。"
+          }
+        }
+      }
+    },
+    "diagnostics.exporting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporting…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在导出…"
+          }
+        }
+      }
+    },
+    "diagnostics.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zero telemetry and zero automatic uploads. Diagnostics stay 100% on your Mac unless you choose to attach the exported archive to a GitHub issue."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "零遥测、零自动上报。诊断数据 100% 留在你的 Mac 本地，仅在你亲自检查并主动提交 GitHub Issue 时才会分享。"
+          }
+        }
+      }
+    },
+    "diagnostics.log_cleared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local diagnostic log cleared."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清除本地诊断日志。"
+          }
+        }
+      }
+    },
+    "diagnostics.logging_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Records engine timings and errors locally only (512 KB cap). Never stores speech audio, transcripts, or clipboard text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在本地记录引擎耗时与错误码（上限 512 KB），绝不记录语音、听写正文或剪贴板内容。"
+          }
+        }
+      }
+    },
+    "diagnostics.logging_toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local diagnostic logging"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用本地诊断日志"
+          }
+        }
+      }
+    },
+    "diagnostics.report_issue_button": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report Issue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交反馈"
+          }
+        }
+      }
+    },
+    "diagnostics.section_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics & Support"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断与支持"
+          }
+        }
+      }
+    },
     "dict.add_term": {
       "extractionState": "manual",
       "localizations": {
@@ -2371,13 +2609,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HF-Mirror (China)"
+            "value": "HF-Mirror"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "HF-Mirror（中国大陆加速）"
+            "value": "HF-Mirror"
           }
         }
       }
@@ -2388,13 +2626,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HuggingFace (Global)"
+            "value": "HuggingFace"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "HuggingFace（全球）"
+            "value": "HuggingFace"
           }
         }
       }
@@ -2412,6 +2650,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "下载源"
+          }
+        }
+      }
+    },
+    "models.mirror_modelscope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ModelScope (CN)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ModelScope（国内）"
           }
         }
       }

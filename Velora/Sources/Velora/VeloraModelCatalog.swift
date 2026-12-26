@@ -1,26 +1,35 @@
 import Foundation
 
-/// Selectable HuggingFace download mirror (global default or China-accelerated mirror).
+/// Selectable model download mirror (global HuggingFace, ModelScope China, or HF-Mirror).
 public enum VeloraModelMirror: String, CaseIterable, Identifiable, Sendable, Codable {
     case huggingFace = "hf"
+    case modelScope = "modelscope"
     case hfMirror = "hf_mirror"
 
     public var id: String { rawValue }
 
     public static let defaultsKey = "velora.models.mirror.v1"
     public static let endpointEnvKey = "VELORA_HF_ENDPOINT"
+    public static let modelScopeEndpointEnvKey = "VELORA_MODELSCOPE_ENDPOINT"
 
     public func baseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        if let override = environment[Self.endpointEnvKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !override.isEmpty,
-           let url = URL(string: override.hasSuffix("/") ? String(override.dropLast()) : override) {
-            return url
-        }
         switch self {
-        case .huggingFace:
-            return URL(string: "https://huggingface.co")!
-        case .hfMirror:
-            return URL(string: "https://hf-mirror.com")!
+        case .modelScope:
+            if let override = environment[Self.modelScopeEndpointEnvKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !override.isEmpty,
+               let url = URL(string: override.hasSuffix("/") ? String(override.dropLast()) : override) {
+                return url
+            }
+            return URL(string: "https://modelscope.cn")!
+        case .huggingFace, .hfMirror:
+            if let override = environment[Self.endpointEnvKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !override.isEmpty,
+               let url = URL(string: override.hasSuffix("/") ? String(override.dropLast()) : override) {
+                return url
+            }
+            return self == .huggingFace
+                ? URL(string: "https://huggingface.co")!
+                : URL(string: "https://hf-mirror.com")!
         }
     }
 }
@@ -58,6 +67,9 @@ public struct VeloraModelDescriptor: Identifiable, Equatable, Sendable {
     /// Minimum free disk bytes required before starting download (includes staging safety margin).
     public var requiredDiskSpaceBytes: Int64
     public var source: VeloraModelSource
+    /// Optional ModelScope repository ID (e.g. `mlx-community/Qwen3-ASR-1.7B-4bit`)
+    /// used for high-speed Mainland China downloads when `.modelScope` is selected.
+    public var modelScopeRepoID: String?
     public var minRecommendedRAMGB: Int
 
     public init(
@@ -67,6 +79,7 @@ public struct VeloraModelDescriptor: Identifiable, Equatable, Sendable {
         approxSizeBytes: Int64,
         requiredDiskSpaceBytes: Int64,
         source: VeloraModelSource,
+        modelScopeRepoID: String? = nil,
         minRecommendedRAMGB: Int
     ) {
         self.id = id
@@ -75,6 +88,7 @@ public struct VeloraModelDescriptor: Identifiable, Equatable, Sendable {
         self.approxSizeBytes = approxSizeBytes
         self.requiredDiskSpaceBytes = requiredDiskSpaceBytes
         self.source = source
+        self.modelScopeRepoID = modelScopeRepoID
         self.minRecommendedRAMGB = minRecommendedRAMGB
     }
 }
@@ -159,7 +173,7 @@ public enum VeloraModelCatalog {
             id: .polish17B,
             kind: .polisher,
             directoryName: SpeculativePolishProfile.fast.dedicatedDirectoryName,
-            approxSizeBytes: 1_350_000_000,
+            approxSizeBytes: 1_400_000_000,
             requiredDiskSpaceBytes: 2_500_000_000,
             source: .huggingFaceRepo(
                 repoID: "0x5446/Velora-Polish-1.7B-v7.2-OSS-mlx-6bit",
@@ -171,7 +185,7 @@ public enum VeloraModelCatalog {
             id: .polish4B,
             kind: .polisher,
             directoryName: SpeculativePolishProfile.quality.dedicatedDirectoryName,
-            approxSizeBytes: 3_100_000_000,
+            approxSizeBytes: 3_300_000_000,
             requiredDiskSpaceBytes: 5_200_000_000,
             source: .huggingFaceRepo(
                 repoID: "0x5446/Velora-Polish-4B-v7.2-OSS-mlx-6bit",
@@ -183,24 +197,26 @@ public enum VeloraModelCatalog {
             id: .qwen3ASR06B,
             kind: .asr,
             directoryName: "qwen3-asr-0.6b-8bit",
-            approxSizeBytes: 860_000_000,
+            approxSizeBytes: 1_010_000_000,
             requiredDiskSpaceBytes: 1_700_000_000,
             source: .huggingFaceRepo(
                 repoID: "mlx-community/Qwen3-ASR-0.6B-8bit",
                 revision: "main"
             ),
+            modelScopeRepoID: "mlx-community/Qwen3-ASR-0.6B-8bit",
             minRecommendedRAMGB: 16
         ),
         VeloraModelDescriptor(
             id: .qwen3ASR17B,
             kind: .asr,
             directoryName: "qwen3-asr-1.7b-4bit",
-            approxSizeBytes: 1_450_000_000,
+            approxSizeBytes: 1_600_000_000,
             requiredDiskSpaceBytes: 2_600_000_000,
             source: .huggingFaceRepo(
                 repoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
                 revision: "main"
             ),
+            modelScopeRepoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
             minRecommendedRAMGB: 24
         ),
     ]
@@ -257,6 +273,101 @@ public enum VeloraModelCatalog {
             url.appendPathComponent(String(component))
         }
         return url
+    }
+
+    public static func modelScopeTreeAPIURL(
+        repoID: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        let base = VeloraModelMirror.modelScope.baseURL(environment: environment)
+        let raw = base
+            .appendingPathComponent("api/v1/models")
+            .appendingPathComponent(repoID)
+            .appendingPathComponent("repo/files")
+        var components = URLComponents(url: raw, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "Recursive", value: "True")]
+        return components?.url ?? raw
+    }
+
+    public static func modelScopeResolveFileURL(
+        repoID: String,
+        filePath: String,
+        revision: String = "master",
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        let base = VeloraModelMirror.modelScope.baseURL(environment: environment)
+        var url = base
+            .appendingPathComponent("models")
+            .appendingPathComponent(repoID)
+            .appendingPathComponent("resolve")
+            .appendingPathComponent(revision)
+        for component in filePath.split(separator: "/") {
+            url.appendPathComponent(String(component))
+        }
+        return url
+    }
+
+    /// Parses the ModelScope `/api/v1/models/{repo}/repo/files?Recursive=True` JSON
+    /// payload into downloadable model files with verified SHA-256 digests.
+    public static func parseModelScopeTreeJSON(_ data: Data) throws -> [VeloraRemoteFile] {
+        struct Envelope: Decodable {
+            struct Payload: Decodable {
+                struct Entry: Decodable {
+                    var type: String
+                    var path: String
+                    var size: Int64?
+                    var sha256: String?
+
+                    enum CodingKeys: String, CodingKey {
+                        case type = "Type"
+                        case path = "Path"
+                        case size = "Size"
+                        case sha256 = "Sha256"
+                    }
+                }
+                var files: [Entry]
+
+                enum CodingKeys: String, CodingKey {
+                    case files = "Files"
+                }
+            }
+            var code: Int?
+            var data: Payload?
+
+            enum CodingKeys: String, CodingKey {
+                case code = "Code"
+                case data = "Data"
+            }
+        }
+
+        let envelope: Envelope
+        do {
+            envelope = try JSONDecoder().decode(Envelope.self, from: data)
+        } catch {
+            throw VeloraModelCatalogError.invalidTreePayload
+        }
+        if let code = envelope.code, code != 200 {
+            throw VeloraModelCatalogError.invalidTreePayload
+        }
+        guard let entries = envelope.data?.files else {
+            throw VeloraModelCatalogError.invalidTreePayload
+        }
+
+        var files: [VeloraRemoteFile] = []
+        for entry in entries where entry.type == "blob" {
+            guard isValidRelativePath(entry.path) else {
+                throw VeloraModelCatalogError.unsafeRemotePath(entry.path)
+            }
+            let baseName = (entry.path as NSString).lastPathComponent
+            if baseName.hasPrefix(".") || baseName == "README.md" || baseName == "LICENSE" || baseName == "configuration.json" {
+                continue
+            }
+            let size = entry.size ?? 0
+            let rawSHA = entry.sha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let sha256 = (rawSHA?.count == 64 && rawSHA!.allSatisfy { $0.isHexDigit }) ? rawSHA : nil
+            files.append(VeloraRemoteFile(path: entry.path, size: max(0, size), sha256: sha256))
+        }
+        return files.sorted { $0.path < $1.path }
     }
 
     /// Rejects absolute paths, path traversal (`..`), empty segments, and NUL bytes.
@@ -387,5 +498,32 @@ public enum VeloraModelCatalog {
         guard foundAnyEntry else {
             throw VeloraModelCatalogError.unsafeArchiveEntry("empty_archive")
         }
+    }
+}
+
+/// Pure, zero-dependency PII redactor for local diagnostic bundles.
+public enum VeloraDiagnosticRedactor {
+    /// Replaces occurrences of the local user's home directory (and `/Users/<name>`)
+    /// with `~` so exported diagnostic summaries, logs, and crash reports never leak
+    /// the local macOS username.
+    public static func redactHomePaths(
+        _ text: String,
+        homePath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> String {
+        var result = text
+        let normalizedHome = homePath.hasSuffix("/") ? String(homePath.dropLast()) : homePath
+        if !normalizedHome.isEmpty && normalizedHome != "/" {
+            result = result.replacingOccurrences(of: normalizedHome, with: "~")
+            let resolved = URL(fileURLWithPath: normalizedHome).resolvingSymlinksInPath().path
+            if !resolved.isEmpty && resolved != "/" && resolved != normalizedHome {
+                result = result.replacingOccurrences(of: resolved, with: "~")
+            }
+        }
+        // Also redact any other `/Users/<segment>` paths that may appear in macOS crash reports.
+        if let regex = try? NSRegularExpression(pattern: #"/Users/[^/\s"'`<>()\[\],;:]+"#) {
+            let range = NSRange(result.startIndex..<result.endIndex, in: result)
+            result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "~")
+        }
+        return result
     }
 }

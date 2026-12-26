@@ -180,3 +180,78 @@ func multilingualLanguageTagDetection() {
     #expect(SpeculativePolishAssets.languageTag(transcript: "오늘 회의는 오후 세 시에 시작합니다.") == "ko")
     #expect(SpeculativePolishAssets.languageTag(transcript: "Bonjour, pouvez-vous vérifier le build ?", fallbackLanguage: "fr") == "fr")
 }
+
+@Test("VeloraModelCatalog parses ModelScope files API JSON, builds URLs, and rejects unsafe paths")
+func modelScopeCatalogParsingAndURLs() throws {
+    let sha = String(repeating: "b", count: 64)
+    let json = """
+    {
+      "Code": 200,
+      "Data": {
+        "Files": [
+          {"Type": "blob", "Path": ".gitattributes", "Size": 120, "Sha256": "\(sha)"},
+          {"Type": "blob", "Path": "README.md", "Size": 500, "Sha256": "\(sha)"},
+          {"Type": "blob", "Path": "configuration.json", "Size": 64, "Sha256": "\(sha)"},
+          {"Type": "blob", "Path": "config.json", "Size": 7188, "Sha256": "\(sha)"},
+          {"Type": "blob", "Path": "model.safetensors", "Size": 1603081617, "Sha256": "\(sha)"},
+          {"Type": "tree", "Path": "subdir"}
+        ]
+      }
+    }
+    """
+    let files = try VeloraModelCatalog.parseModelScopeTreeJSON(Data(json.utf8))
+    #expect(files.count == 2)
+    #expect(files[0] == VeloraRemoteFile(path: "config.json", size: 7188, sha256: sha))
+    #expect(files[1] == VeloraRemoteFile(path: "model.safetensors", size: 1603081617, sha256: sha))
+
+    let evilJSON = """
+    {"Code": 200, "Data": {"Files": [{"Type": "blob", "Path": "../escape.bin", "Size": 10}]}}
+    """
+    #expect(throws: VeloraModelCatalogError.unsafeRemotePath("../escape.bin")) {
+        _ = try VeloraModelCatalog.parseModelScopeTreeJSON(Data(evilJSON.utf8))
+    }
+
+    let errorJSON = """
+    {"Code": 404, "Data": {"Files": []}}
+    """
+    #expect(throws: VeloraModelCatalogError.invalidTreePayload) {
+        _ = try VeloraModelCatalog.parseModelScopeTreeJSON(Data(errorJSON.utf8))
+    }
+
+    let treeURL = VeloraModelCatalog.modelScopeTreeAPIURL(
+        repoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
+        environment: [:]
+    )
+    #expect(treeURL.absoluteString == "https://modelscope.cn/api/v1/models/mlx-community/Qwen3-ASR-1.7B-4bit/repo/files?Recursive=True")
+
+    let fileURL = VeloraModelCatalog.modelScopeResolveFileURL(
+        repoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
+        filePath: "model.safetensors",
+        environment: [:]
+    )
+    #expect(fileURL.absoluteString == "https://modelscope.cn/models/mlx-community/Qwen3-ASR-1.7B-4bit/resolve/master/model.safetensors")
+
+    let customURL = VeloraModelCatalog.modelScopeResolveFileURL(
+        repoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
+        filePath: "config.json",
+        environment: [VeloraModelMirror.modelScopeEndpointEnvKey: "https://ms.internal.local/"]
+    )
+    #expect(customURL.absoluteString == "https://ms.internal.local/models/mlx-community/Qwen3-ASR-1.7B-4bit/resolve/master/config.json")
+    #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR17B).modelScopeRepoID == "mlx-community/Qwen3-ASR-1.7B-4bit")
+    #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR06B).modelScopeRepoID == "mlx-community/Qwen3-ASR-0.6B-8bit")
+}
+
+@Test("VeloraDiagnosticRedactor redacts local user home paths cleanly")
+func diagnosticRedactorStripsUserPaths() {
+    let sample = """
+    App: /Users/alice/Applications/Velora.app
+    Model: (/Users/alice/Library/Application Support/Velora/Models/polish-mlx-4b)
+    Crash: [/Users/bob/Library/Logs/DiagnosticReports/Velora-2026.ips]
+    """
+    let redacted = VeloraDiagnosticRedactor.redactHomePaths(sample, homePath: "/Users/alice")
+    #expect(!redacted.contains("alice"))
+    #expect(!redacted.contains("bob"))
+    #expect(redacted.contains("~/Applications/Velora.app"))
+    #expect(redacted.contains("(~/Library/Application Support/Velora/Models/polish-mlx-4b)"))
+    #expect(redacted.contains("[~/Library/Logs/DiagnosticReports/Velora-2026.ips]"))
+}
