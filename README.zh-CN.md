@@ -24,7 +24,7 @@
 ## 一行安装（Apple Silicon，macOS 14+）
 
 ```bash
-brew install --cask 0x5446/velora/velora
+brew install --cask 0x5446/tap/velora
 ```
 
 或前往 [GitHub Releases](https://github.com/0x5446/velora/releases) 直接下载经过 Apple 公证（Notarized）的 DMG 安装包。

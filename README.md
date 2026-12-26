@@ -24,7 +24,7 @@ Native Swift 6 + Apple Silicon MLX voice dictation, two-step streaming translati
 ## Install (Apple Silicon, macOS 14+)
 
 ```bash
-brew install --cask 0x5446/velora/velora
+brew install --cask 0x5446/tap/velora
 ```
 
 Or grab the signed, notarized DMG from [GitHub Releases](https://github.com/0x5446/velora/releases).

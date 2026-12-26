@@ -145,7 +145,7 @@ Expected entitlements plist verified on the signed & dual-notarized `v2.0.0` bun
 - **Pro & Enterprise Roadmap**: [https://velora.novabox.ai/pro/](https://velora.novabox.ai/pro/)
 - **Install via Homebrew (works Day 1)**:
   ```bash
-  brew install --cask 0x5446/velora/velora
+  brew install --cask 0x5446/tap/velora
   ```
 - **In-App Model Setup**: No Ollama or Python required — pick your RAM tier (`1.7B Fast` for 8–16 GB Macs or `4B Quality` for 24 GB+ Macs) during onboarding and download SHA-256 verified weights directly from HuggingFace (or HF-Mirror).
 

@@ -13,7 +13,7 @@ SITE_DIR = ROOT / "site"
 PUBLIC_DIR = SITE_DIR / "public"
 LAUNCH_DIR = ROOT / "docs" / "launch"
 
-BREW_CMD = "brew install --cask 0x5446/velora/velora"
+BREW_CMD = "brew install --cask 0x5446/tap/velora"
 NON_DOM_I18N_KEYS = {"page_title", "copied", "copy_failed"}
 PRO_NON_DOM_I18N_KEYS = {
     "page_title",
