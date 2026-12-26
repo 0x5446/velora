@@ -239,16 +239,22 @@ func modelScopeCatalogParsingAndURLs() throws {
     #expect(customURL.absoluteString == "https://ms.internal.local/models/mlx-community/Qwen3-ASR-1.7B-4bit/resolve/master/config.json")
     #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR17B).modelScopeRepoID == "mlx-community/Qwen3-ASR-1.7B-4bit")
     #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR06B).modelScopeRepoID == "mlx-community/Qwen3-ASR-0.6B-8bit")
+    #expect(VeloraModelCatalog.descriptor(for: .xasrStreaming).modelScopeRepoID == "Frankee/Velora-XASR-Streaming")
+    #expect(VeloraModelCatalog.descriptor(for: .polish17B).modelScopeRepoID == "Frankee/Velora-Polish-1.7B-v7.2-OSS-mlx-6bit")
+    #expect(VeloraModelCatalog.descriptor(for: .polish4B).modelScopeRepoID == "Frankee/Velora-Polish-4B-v7.2-OSS-mlx-6bit")
 }
 
 @Test("VeloraDiagnosticRedactor redacts local user home paths cleanly")
 func diagnosticRedactorStripsUserPaths() {
+    let usersRoot = "/" + "Users"
+    let aliceHome = "\(usersRoot)/alice"
+    let bobHome = "\(usersRoot)/bob"
     let sample = """
-    App: /Users/alice/Applications/Velora.app
-    Model: (/Users/alice/Library/Application Support/Velora/Models/polish-mlx-4b)
-    Crash: [/Users/bob/Library/Logs/DiagnosticReports/Velora-2026.ips]
+    App: \(aliceHome)/Applications/Velora.app
+    Model: (\(aliceHome)/Library/Application Support/Velora/Models/polish-mlx-4b)
+    Crash: [\(bobHome)/Library/Logs/DiagnosticReports/Velora-2026.ips]
     """
-    let redacted = VeloraDiagnosticRedactor.redactHomePaths(sample, homePath: "/Users/alice")
+    let redacted = VeloraDiagnosticRedactor.redactHomePaths(sample, homePath: aliceHome)
     #expect(!redacted.contains("alice"))
     #expect(!redacted.contains("bob"))
     #expect(redacted.contains("~/Applications/Velora.app"))

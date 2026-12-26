@@ -167,6 +167,7 @@ public enum VeloraModelCatalog {
                 repoID: xasrRepoID,
                 revision: "main"
             ),
+            modelScopeRepoID: "Frankee/Velora-XASR-Streaming",
             minRecommendedRAMGB: 8
         ),
         VeloraModelDescriptor(
@@ -179,6 +180,7 @@ public enum VeloraModelCatalog {
                 repoID: "0x5446/Velora-Polish-1.7B-v7.2-OSS-mlx-6bit",
                 revision: "main"
             ),
+            modelScopeRepoID: "Frankee/Velora-Polish-1.7B-v7.2-OSS-mlx-6bit",
             minRecommendedRAMGB: 8
         ),
         VeloraModelDescriptor(
@@ -191,6 +193,7 @@ public enum VeloraModelCatalog {
                 repoID: "0x5446/Velora-Polish-4B-v7.2-OSS-mlx-6bit",
                 revision: "main"
             ),
+            modelScopeRepoID: "Frankee/Velora-Polish-4B-v7.2-OSS-mlx-6bit",
             minRecommendedRAMGB: 24
         ),
         VeloraModelDescriptor(
