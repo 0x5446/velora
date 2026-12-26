@@ -229,14 +229,14 @@ func modelScopeCatalogParsingAndURLs() throws {
         filePath: "model.safetensors",
         environment: [:]
     )
-    #expect(fileURL.absoluteString == "https://modelscope.cn/models/mlx-community/Qwen3-ASR-1.7B-4bit/resolve/master/model.safetensors")
+    #expect(fileURL.absoluteString == "https://modelscope.cn/api/v1/models/mlx-community/Qwen3-ASR-1.7B-4bit/repo?Revision=master&FilePath=model.safetensors")
 
     let customURL = VeloraModelCatalog.modelScopeResolveFileURL(
         repoID: "mlx-community/Qwen3-ASR-1.7B-4bit",
         filePath: "config.json",
         environment: [VeloraModelMirror.modelScopeEndpointEnvKey: "https://ms.internal.local/"]
     )
-    #expect(customURL.absoluteString == "https://ms.internal.local/models/mlx-community/Qwen3-ASR-1.7B-4bit/resolve/master/config.json")
+    #expect(customURL.absoluteString == "https://ms.internal.local/api/v1/models/mlx-community/Qwen3-ASR-1.7B-4bit/repo?Revision=master&FilePath=config.json")
     #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR17B).modelScopeRepoID == "mlx-community/Qwen3-ASR-1.7B-4bit")
     #expect(VeloraModelCatalog.descriptor(for: .qwen3ASR06B).modelScopeRepoID == "mlx-community/Qwen3-ASR-0.6B-8bit")
     #expect(VeloraModelCatalog.descriptor(for: .xasrStreaming).modelScopeRepoID == "Frankee/Velora-XASR-Streaming")

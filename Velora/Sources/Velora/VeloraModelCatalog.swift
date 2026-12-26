@@ -292,6 +292,9 @@ public enum VeloraModelCatalog {
         return components?.url ?? raw
     }
 
+    /// Uses ModelScope's official `/api/v1/models/{repo}/repo?Revision=…&FilePath=…`
+    /// endpoint so large LFS weights redirect directly to Alibaba Cloud OSS CDN
+    /// (`cdn-lfs-cn-*.modelscope.cn`, supporting HTTP Range resume at full line speed).
     public static func modelScopeResolveFileURL(
         repoID: String,
         filePath: String,
@@ -299,15 +302,16 @@ public enum VeloraModelCatalog {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         let base = VeloraModelMirror.modelScope.baseURL(environment: environment)
-        var url = base
-            .appendingPathComponent("models")
+        let raw = base
+            .appendingPathComponent("api/v1/models")
             .appendingPathComponent(repoID)
-            .appendingPathComponent("resolve")
-            .appendingPathComponent(revision)
-        for component in filePath.split(separator: "/") {
-            url.appendPathComponent(String(component))
-        }
-        return url
+            .appendingPathComponent("repo")
+        var components = URLComponents(url: raw, resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "Revision", value: revision),
+            URLQueryItem(name: "FilePath", value: filePath),
+        ]
+        return components?.url ?? raw
     }
 
     /// Parses the ModelScope `/api/v1/models/{repo}/repo/files?Recursive=True` JSON
