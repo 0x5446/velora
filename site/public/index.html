@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velora 2.0 — 0.3s Offline Local Voice Dictation for Apple Silicon</title>
+  <meta name="description" content="Press Fn. Speak naturally. Clean, structured text lands at your cursor in ~0.3s — 100% offline via Apple Silicon MLX Speculative Self-Drafting. Zero Screen Recording permission. Apache-2.0 open source & open weights.">
+  <meta property="og:title" content="Velora 2.0 — 0.3s Local Voice Dictation for Apple Silicon">
+  <meta property="og:description" content="Native Swift 6 + MLX Speculative Self-Drafting. Zero cloud, zero Screen Recording permission, Apache-2.0 code & weights, free forever.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://velora.novabox.ai">
+  <meta property="og:image" content="https://velora.novabox.ai/assets/review-panel.png">
+  <link rel="icon" href="/favicon.png">
+  <meta name="theme-color" content="#08090c">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" width="28" height="28" alt="Velora">
+        <span>Velora</span>
+        <span class="brand-badge">2.0</span>
+      </a>
+      <div class="nav-links">
+        <a href="#simulator" class="hide-sm" data-i18n="nav_demo">Demo</a>
+        <a href="#privacy" class="hide-sm" data-i18n="nav_privacy">Privacy</a>
+        <a href="#tiers" class="hide-sm" data-i18n="nav_models">Models</a>
+        <a href="#compare" class="hide-sm" data-i18n="nav_compare">Compare</a>
+        <a href="/blog/speculative-mlx/" data-i18n="nav_blog">Tech Blog</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" id="lang-en" class="active" aria-pressed="true">EN</button>
+          <button type="button" id="lang-zh" aria-pressed="false">中文</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="offline-pill">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span data-i18n="hero_pill">Wi-Fi OFF Ready · 100% On-Device Apple Silicon MLX</span>
+      </div>
+
+      <h1>
+        <span data-i18n="hero_h1_a">Press Fn. Speak naturally.</span><br>
+        <span class="gradient-text" data-i18n="hero_h1_b">Structured text in ~0.3s — offline.</span>
+      </h1>
+
+      <p class="hero-sub" data-i18n="hero_sub">
+        Native Swift 6 + Apple Silicon MLX voice dictation, two-step streaming translation, and voice commands. Zero cloud APIs. Zero Screen Recording permission. Apache-2.0 code &amp; open weights. Free forever.
+      </p>
+
+      <div class="waveform" id="hero-wave" aria-hidden="true"></div>
+
+      <div class="brew-bar">
+        <code><span class="brew-prompt">$</span>brew install --cask 0x5446/velora/velora</code>
+        <button type="button" class="copy-btn" data-copy="brew install --cask 0x5446/velora/velora" data-i18n="copy">Copy</button>
+      </div>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="/download" data-i18n="btn_dmg">Download macOS DMG</a>
+        <a class="btn" href="https://github.com/0x5446/velora" data-i18n="btn_github">Star on GitHub</a>
+        <a class="btn" href="/blog/speculative-mlx/" data-i18n="btn_blog">Read 0.3s MLX Deep Dive →</a>
+      </div>
+
+      <p class="hero-meta" data-i18n="hero_meta">
+        Apple Silicon (M1–M4) · macOS 14+ · Zero Ollama or Python required · Built-in SHA-256 Downloader + HF-Mirror
+      </p>
+    </div>
+  </header>
+
+  <section class="section" id="simulator">
+    <div class="wrap">
+      <div class="section-eyebrow" data-i18n="sim_eyebrow">Interactive Polishing Simulator</div>
+      <h2 data-i18n="sim_title">Polished output, not raw Whisper walls of text.</h2>
+      <p class="section-lede" data-i18n="sim_lede">
+        Velora generates rolling polished drafts during your natural pauses and verifies 75–85% of tokens in parallel on release via Speculative Self-Drafting. Pick a real-world scenario below and click Replay.
+      </p>
+
+      <div class="sim-card">
+        <div class="sim-tabs">
+          <div class="sim-tab-group" id="sim-tabs" role="tablist" aria-label="Dictation scenarios"></div>
+          <button type="button" class="btn btn-sm" id="sim-replay" data-i18n="sim_replay">↻ Replay</button>
+        </div>
+
+        <div class="sim-body" role="tabpanel">
+          <div class="sim-pane">
+            <div class="sim-pane-head">
+              <span data-i18n="sim_raw_label">Raw Streaming ASR Input</span>
+              <span id="sim-app-tag">Cursor / IDE</span>
+            </div>
+            <div class="sim-raw" id="sim-raw"></div>
+          </div>
+          <div class="sim-pane">
+            <div class="sim-pane-head">
+              <span data-i18n="sim_out_label">Velora 2.0 Polished Output</span>
+              <span class="sim-badge" id="sim-timer">0.35s</span>
+            </div>
+            <div class="sim-polished" id="sim-polished"></div>
+          </div>
+        </div>
+
+        <div class="sim-footer">
+          <div class="reuse-meter">
+            <span data-i18n="sim_reuse">Speculative Draft Token Reuse</span>
+            <div class="reuse-track"><div class="reuse-fill" id="sim-reuse-fill"></div></div>
+            <strong id="sim-reuse-pct">82%</strong>
+          </div>
+          <span id="sim-highlights">Self-correction · 1-2-3 list · Zero cloud</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="modes">
+    <div class="wrap">
+      <div class="section-eyebrow" data-i18n="modes_eyebrow">Three Modes · One Muscle Memory</div>
+      <h2 data-i18n="modes_title">Built for developers, writers, and bilingual teams.</h2>
+      <p class="section-lede" data-i18n="modes_lede">
+        System-wide menu-bar utility that works in Cursor, Terminal, Slack, Mail, Linear, Notion, and browsers without ever stealing focus.
+      </p>
+
+      <div class="grid-3 mb-24">
+        <div class="card">
+          <h3><code>Fn</code> — <span data-i18n="m1_t">Dictate &amp; Polish</span></h3>
+          <p data-i18n="m1_d">Removes fillers &amp; stutters, applies mid-sentence self-corrections, formats clean paragraphs &amp; 1-2-3 lists when appropriate, and preserves numbers, URLs, and code identifiers.</p>
+        </div>
+        <div class="card">
+          <h3><code>Fn ⇧</code> — <span data-i18n="m2_t">Two-Step Streaming Translate</span></h3>
+          <p data-i18n="m2_d">Polished source text appears immediately at the top of a floating review card while the translation streams live below. Edit source + press ⌘R to re-translate, or ⌘⏎ to insert.</p>
+        </div>
+        <div class="card">
+          <h3><code>Fn ⌥</code> — <span data-i18n="m3_t">Voice Command</span></h3>
+          <p data-i18n="m3_d">Highlight rough text and say "make this polite for an email" to rewrite in-place, draft straight at the cursor, or answer in a non-destructive floating card.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="shot-card">
+          <img src="/assets/hud-listening.png" alt="Velora floating recording HUD">
+          <div class="shot-caption" data-i18n="shot_hud">Quiet bottom-center floating HUD while listening — never steals focus or clicks.</div>
+        </div>
+        <div class="shot-card">
+          <img src="/assets/review-panel.png" alt="Velora two-step streaming translation review card">
+          <div class="shot-caption" data-i18n="shot_review">Two-step streaming translation review card with instant ⌘⏎ insertion and 1-click language swap.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="privacy">
+    <div class="wrap">
+      <div class="section-eyebrow" data-i18n="priv_eyebrow">Auditable Privacy</div>
+      <h2 data-i18n="priv_title">Don't trust a privacy policy. Audit the binary.</h2>
+      <p class="section-lede" data-i18n="priv_lede">
+        Cloud dictation apps routinely ask for Screen Recording access. Velora declares only Microphone in its Hardened Runtime entitlements and opens zero background sockets.
+      </p>
+
+      <div class="grid-2 mb-20">
+        <div class="card">
+          <h3 data-i18n="priv_cmd_title">Verify on your own Mac in 2 commands</h3>
+          <div class="cmd-row">
+            <code>codesign -d --entitlements :- /Applications/Velora.app</code>
+            <button type="button" class="copy-btn" data-copy="codesign -d --entitlements :- /Applications/Velora.app" data-i18n="copy">Copy</button>
+          </div>
+          <div class="cmd-row">
+            <code>lsof -i -a -p "$(pgrep -x Velora)"</code>
+            <button type="button" class="copy-btn" data-copy='lsof -i -a -p "$(pgrep -x Velora)"' data-i18n="copy">Copy</button>
+          </div>
+          <p class="mt-12">
+            <span data-i18n="priv_cmd_note_a">Expected entitlements plist contains ONLY</span>
+            <code>com.apple.security.device.audio-input</code><span data-i18n="priv_cmd_note_b">. Open sockets during dictation: empty.</span>
+          </p>
+        </div>
+
+        <div class="card">
+          <h3 data-i18n="priv_xml_title">Shipped Hardened Runtime Entitlements</h3>
+          <pre class="code"><code>&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;dict&gt;
+  &lt;key&gt;com.apple.security.device.audio-input&lt;/key&gt;
+  &lt;true/&gt;
+&lt;/dict&gt;</code></pre>
+          <p class="mt-12">
+            <a href="/privacy" data-i18n="priv_more">Read full Security &amp; Privacy Specification →</a>
+          </p>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="card">
+          <h3 data-i18n="p1_t">Zero Screen Recording</h3>
+          <p data-i18n="p1_d">Window terminology hints come solely from macOS Accessibility APIs (AXUIElement), never screenshots.</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="p2_t">Zero Silent Pings</h3>
+          <p data-i18n="p2_d">Update checks (appcast.xml) are strictly manual-only. No analytics SDK, no crash telemetry.</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="p3_t">Password Shield</h3>
+          <p data-i18n="p3_d">Automatically skips secure text fields, 1Password, Keychain, Bitwarden, and expanded voice snippets.</p>
+        </div>
+        <div class="card">
+          <h3 data-i18n="p4_t">Clean Local Storage</h3>
+          <p data-i18n="p4_d">Everything lives under ~/Library/Application Support/Velora. Wipe cleanly via brew uninstall --zap.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="tiers">
+    <div class="wrap">
+      <div class="section-eyebrow" data-i18n="tier_eyebrow">RAM-Aware Local Models · Apache-2.0 Open Weights</div>
+      <h2 data-i18n="tier_title">Tuned for 8 GB MacBooks and 64 GB Studios alike.</h2>
+      <p class="section-lede" data-i18n="tier_lede">
+        Velora automatically picks the right ASR + 6-bit MLX polisher for your unified memory, verifies downloads with SHA-256 (with HF-Mirror option), and unloads GPU weights after 10 minutes idle so it never fights Xcode or Docker.
+      </p>
+
+      <div class="tier-pills" id="tier-pills" role="group" aria-label="Mac unified memory tier">
+        <button type="button" class="tier-pill" data-tier="8gb" aria-pressed="false">8–12 GB RAM</button>
+        <button type="button" class="tier-pill active" data-tier="16gb" aria-pressed="true">16 GB RAM</button>
+        <button type="button" class="tier-pill" data-tier="24gb" aria-pressed="false">24 GB+ RAM</button>
+      </div>
+
+      <div class="tier-detail" id="tier-detail">
+        <div>
+          <div class="tier-stat-label" data-i18n="tier_l_asr">Recommended ASR</div>
+          <div class="tier-stat-val" id="t-asr">Qwen3-ASR 0.6B / X-ASR</div>
+          <div class="tier-stat-sub" id="t-asr-sub">Streaming CPU (~140 MB) or MLX 0.6B</div>
+        </div>
+        <div>
+          <div class="tier-stat-label" data-i18n="tier_l_pol">Local Polisher (6-bit MLX)</div>
+          <div class="tier-stat-val" id="t-pol">Velora-Polish-1.7B-v7.2-OSS</div>
+          <div class="tier-stat-sub" id="t-pol-sub">Apache-2.0 · 1.35 GB on disk</div>
+        </div>
+        <div>
+          <div class="tier-stat-label" data-i18n="tier_l_lat">Typical Polish Latency</div>
+          <div class="tier-stat-val" id="t-lat">~0.30s</div>
+          <div class="tier-stat-sub" id="t-lat-sub">Speculative Self-Drafting on Metal</div>
+        </div>
+        <div>
+          <div class="tier-stat-label" data-i18n="tier_l_mem">Idle GPU Policy</div>
+          <div class="tier-stat-val" id="t-mem">10 min Auto-Unload</div>
+          <div class="tier-stat-sub" id="t-mem-sub">Releases MLX VRAM cleanly; 0ms X-ASR wake</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="compare">
+    <div class="wrap">
+      <div class="section-eyebrow" data-i18n="cmp_eyebrow">Honest Comparison</div>
+      <h2 data-i18n="cmp_title">No subscription. No cloud lock-in. No compromises.</h2>
+      <p class="section-lede" data-i18n="cmp_lede">
+        Designed specifically for Apple Silicon macOS 14+ users who want cloud-grade structured dictation with auditable offline privacy.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-i18n="cmp_h_feat">Capability</th>
+              <th>Velora 2.0</th>
+              <th>Wispr Flow / Typeless</th>
+              <th>Superwhisper</th>
+              <th>VoiceInk / Handy</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="cmp_r1">Price &amp; License</td>
+              <td class="hl" data-i18n="cmp_v1">$0 Forever (Apache-2.0)</td>
+              <td data-i18n="cmp_w1">$12–15 / mo</td>
+              <td data-i18n="cmp_s1">Free / $8.49 / mo</td>
+              <td data-i18n="cmp_h1">Paid / Free OSS</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r2">100% Offline Pipeline</td>
+              <td class="hl" data-i18n="cmp_v2">ASR + Polish + Translate</td>
+              <td data-i18n="cmp_w2">Cloud API</td>
+              <td data-i18n="cmp_s2">Optional local</td>
+              <td data-i18n="cmp_h2">Local ASR / external LLM</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r3">Screen Recording Permission</td>
+              <td class="hl" data-i18n="cmp_v3">Never Requested</td>
+              <td data-i18n="cmp_w3">Often requested</td>
+              <td data-i18n="cmp_s3">Optional</td>
+              <td data-i18n="cmp_h3">Never / Optional</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r4">Release → Polished Text</td>
+              <td class="hl" data-i18n="cmp_v4">~0.3–0.45s (Speculative MLX)</td>
+              <td data-i18n="cmp_w4">~0.4–1.0s (Network)</td>
+              <td data-i18n="cmp_s4">~1.5–4.0s local LLM</td>
+              <td data-i18n="cmp_h4">~1.5–4.0s w/ Ollama</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r5">Open Polishing Weights</td>
+              <td class="hl" data-i18n="cmp_v5">4B &amp; 1.7B 6-bit MLX (Apache-2.0)</td>
+              <td data-i18n="cmp_w5">Closed</td>
+              <td data-i18n="cmp_s5">Closed</td>
+              <td data-i18n="cmp_h5">Upstream Whisper only</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r6">Idle GPU Auto-Unload</td>
+              <td class="hl" data-i18n="cmp_v6">Built-in (10m default)</td>
+              <td data-i18n="cmp_w6">N/A</td>
+              <td data-i18n="cmp_s6">Manual</td>
+              <td data-i18n="cmp_h6">Varies</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap text-center">
+      <div class="section-eyebrow" data-i18n="cta_eyebrow">Open Source · Open Weights</div>
+      <h2 data-i18n="cta_title">Ready to turn off Wi-Fi and dictate?</h2>
+      <p class="section-lede center-lede" data-i18n="cta_lede">
+        Install via Homebrew Cask, inspect every line of Swift 6 code, or dive into the Speculative Self-Drafting architecture.
+      </p>
+      <div class="brew-bar">
+        <code><span class="brew-prompt">$</span>brew install --cask 0x5446/velora/velora</code>
+        <button type="button" class="copy-btn" data-copy="brew install --cask 0x5446/velora/velora" data-i18n="copy">Copy</button>
+      </div>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="/download" data-i18n="btn_dmg">Download macOS DMG</a>
+        <a class="btn" href="https://huggingface.co/0x5446" data-i18n="btn_hf">HuggingFace Weights</a>
+        <a class="btn" href="/blog/speculative-mlx/" data-i18n="btn_blog">Read 0.3s MLX Deep Dive →</a>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span data-i18n="foot_tagline">Velora 2.0 · Apache-2.0 Open Source · Apple Silicon macOS 14+</span>
+      <div class="foot-links">
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <a href="/blog/speculative-mlx/" data-i18n="nav_blog">Tech Blog</a>
+        <a href="/privacy" data-i18n="nav_privacy">Privacy</a>
+        <a href="/download" data-i18n="foot_releases">Releases</a>
+        <a href="https://github.com/0x5446/velora/blob/main/LICENSE">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script id="i18n-data" type="application/json">
+  {
+    "en": {
+      "page_title": "Velora 2.0 — 0.3s Offline Local Voice Dictation for Apple Silicon",
+      "copied": "Copied ✓",
+      "copy_failed": "Copy failed",
+      "nav_demo": "Demo",
+      "nav_privacy": "Privacy",
+      "nav_models": "Models",
+      "nav_compare": "Compare",
+      "nav_blog": "Tech Blog",
+      "hero_pill": "Wi-Fi OFF Ready · 100% On-Device Apple Silicon MLX",
+      "hero_h1_a": "Press Fn. Speak naturally.",
+      "hero_h1_b": "Structured text in ~0.3s — offline.",
+      "hero_sub": "Native Swift 6 + Apple Silicon MLX voice dictation, two-step streaming translation, and voice commands. Zero cloud APIs. Zero Screen Recording permission. Apache-2.0 code & open weights. Free forever.",
+      "copy": "Copy",
+      "btn_dmg": "Download macOS DMG",
+      "btn_github": "Star on GitHub",
+      "btn_blog": "Read 0.3s MLX Deep Dive →",
+      "btn_hf": "HuggingFace Weights",
+      "hero_meta": "Apple Silicon (M1–M4) · macOS 14+ · Zero Ollama or Python required · Built-in SHA-256 Downloader + HF-Mirror",
+      "sim_eyebrow": "Interactive Polishing Simulator",
+      "sim_title": "Polished output, not raw Whisper walls of text.",
+      "sim_lede": "Velora generates rolling polished drafts during your natural pauses and verifies 75–85% of tokens in parallel on release via Speculative Self-Drafting. Pick a real-world scenario below and click Replay.",
+      "sim_replay": "↻ Replay",
+      "sim_raw_label": "Raw Streaming ASR Input",
+      "sim_out_label": "Velora 2.0 Polished Output",
+      "sim_reuse": "Speculative Draft Token Reuse",
+      "modes_eyebrow": "Three Modes · One Muscle Memory",
+      "modes_title": "Built for developers, writers, and bilingual teams.",
+      "modes_lede": "System-wide menu-bar utility that works in Cursor, Terminal, Slack, Mail, Linear, Notion, and browsers without ever stealing focus.",
+      "m1_t": "Dictate & Polish",
+      "m1_d": "Removes fillers & stutters, applies mid-sentence self-corrections, formats clean paragraphs & 1-2-3 lists when appropriate, and preserves numbers, URLs, and code identifiers.",
+      "m2_t": "Two-Step Streaming Translate",
+      "m2_d": "Polished source text appears immediately at the top of a floating review card while the translation streams live below. Edit source + press ⌘R to re-translate, or ⌘⏎ to insert.",
+      "m3_t": "Voice Command",
+      "m3_d": "Highlight rough text and say \"make this polite for an email\" to rewrite in-place, draft straight at the cursor, or answer in a non-destructive floating card.",
+      "shot_hud": "Quiet bottom-center floating HUD while listening — never steals focus or clicks.",
+      "shot_review": "Two-step streaming translation review card with instant ⌘⏎ insertion and 1-click language swap.",
+      "priv_eyebrow": "Auditable Privacy",
+      "priv_title": "Don't trust a privacy policy. Audit the binary.",
+      "priv_lede": "Cloud dictation apps routinely ask for Screen Recording access. Velora declares only Microphone in its Hardened Runtime entitlements and opens zero background sockets.",
+      "priv_cmd_title": "Verify on your own Mac in 2 commands",
+      "priv_cmd_note_a": "Expected entitlements plist contains ONLY",
+      "priv_cmd_note_b": ". Open sockets during dictation: empty.",
+      "priv_xml_title": "Shipped Hardened Runtime Entitlements",
+      "priv_more": "Read full Security & Privacy Specification →",
+      "p1_t": "Zero Screen Recording",
+      "p1_d": "Window terminology hints come solely from macOS Accessibility APIs (AXUIElement), never screenshots.",
+      "p2_t": "Zero Silent Pings",
+      "p2_d": "Update checks (appcast.xml) are strictly manual-only. No analytics SDK, no crash telemetry.",
+      "p3_t": "Password Shield",
+      "p3_d": "Automatically skips secure text fields, 1Password, Keychain, Bitwarden, and expanded voice snippets.",
+      "p4_t": "Clean Local Storage",
+      "p4_d": "Everything lives under ~/Library/Application Support/Velora. Wipe cleanly via brew uninstall --zap.",
+      "tier_eyebrow": "RAM-Aware Local Models · Apache-2.0 Open Weights",
+      "tier_title": "Tuned for 8 GB MacBooks and 64 GB Studios alike.",
+      "tier_lede": "Velora automatically picks the right ASR + 6-bit MLX polisher for your unified memory, verifies downloads with SHA-256 (with HF-Mirror option), and unloads GPU weights after 10 minutes idle so it never fights Xcode or Docker.",
+      "tier_l_asr": "Recommended ASR",
+      "tier_l_pol": "Local Polisher (6-bit MLX)",
+      "tier_l_lat": "Typical Polish Latency",
+      "tier_l_mem": "Idle GPU Policy",
+      "cmp_eyebrow": "Honest Comparison",
+      "cmp_title": "No subscription. No cloud lock-in. No compromises.",
+      "cmp_lede": "Designed specifically for Apple Silicon macOS 14+ users who want cloud-grade structured dictation with auditable offline privacy.",
+      "cmp_h_feat": "Capability",
+      "cmp_r1": "Price & License",
+      "cmp_v1": "$0 Forever (Apache-2.0)",
+      "cmp_w1": "$12–15 / mo",
+      "cmp_s1": "Free / $8.49 / mo",
+      "cmp_h1": "Paid / Free OSS",
+      "cmp_r2": "100% Offline Pipeline",
+      "cmp_v2": "ASR + Polish + Translate",
+      "cmp_w2": "Cloud API",
+      "cmp_s2": "Optional local",
+      "cmp_h2": "Local ASR / external LLM",
+      "cmp_r3": "Screen Recording Permission",
+      "cmp_v3": "Never Requested",
+      "cmp_w3": "Often requested",
+      "cmp_s3": "Optional",
+      "cmp_h3": "Never / Optional",
+      "cmp_r4": "Release → Polished Text",
+      "cmp_v4": "~0.3–0.45s (Speculative MLX)",
+      "cmp_w4": "~0.4–1.0s (Network)",
+      "cmp_s4": "~1.5–4.0s local LLM",
+      "cmp_h4": "~1.5–4.0s w/ Ollama",
+      "cmp_r5": "Open Polishing Weights",
+      "cmp_v5": "4B & 1.7B 6-bit MLX (Apache-2.0)",
+      "cmp_w5": "Closed",
+      "cmp_s5": "Closed",
+      "cmp_h5": "Upstream Whisper only",
+      "cmp_r6": "Idle GPU Auto-Unload",
+      "cmp_v6": "Built-in (10m default)",
+      "cmp_w6": "N/A",
+      "cmp_s6": "Manual",
+      "cmp_h6": "Varies",
+      "cta_eyebrow": "Open Source · Open Weights",
+      "cta_title": "Ready to turn off Wi-Fi and dictate?",
+      "cta_lede": "Install via Homebrew Cask, inspect every line of Swift 6 code, or dive into the Speculative Self-Drafting architecture.",
+      "foot_tagline": "Velora 2.0 · Apache-2.0 Open Source · Apple Silicon macOS 14+",
+      "foot_releases": "Releases"
+    },
+    "zh": {
+      "page_title": "Velora 2.0 — 0.3 秒离线 Apple Silicon 语音输入法",
+      "copied": "已复制 ✓",
+      "copy_failed": "复制失败",
+      "nav_demo": "交互演示",
+      "nav_privacy": "可审计隐私",
+      "nav_models": "模型档位",
+      "nav_compare": "竞品对比",
+      "nav_blog": "技术博客",
+      "hero_pill": "关闭 Wi-Fi 照常使用 · 100% 端侧 Apple Silicon MLX",
+      "hero_h1_a": "按下 Fn，自然开口。",
+      "hero_h1_b": "~0.3 秒，结构化文字离线落笔。",
+      "hero_sub": "原生 Swift 6 + Apple Silicon MLX 端侧语音输入法、双步流式翻译与语音指令。零云端 API，零屏幕录制权限，代码与模型权重全量 Apache-2.0 开源，永久免费。",
+      "copy": "复制",
+      "btn_dmg": "下载 macOS DMG",
+      "btn_github": "GitHub 仓库",
+      "btn_blog": "阅读 0.3s MLX 架构深潜 →",
+      "btn_hf": "HuggingFace 开源权重",
+      "hero_meta": "Apple Silicon (M1–M4) · macOS 14+ · 无需 Ollama 或 Python · 内置 SHA-256 断点续传 + HF-Mirror 国内加速",
+      "sim_eyebrow": "交互式润色模拟器",
+      "sim_title": "产出能直接发出的成段文字，而不是裸 Whisper 流水账。",
+      "sim_lede": "在你说话停顿间隙，Velora 后台抢跑产出滚动草稿；松开 Fn 瞬间通过投机自草稿并行验证 75–85% token。切换下方真实场景并点击重播体验。",
+      "sim_replay": "↻ 重播模拟",
+      "sim_raw_label": "原始流式 ASR 转写",
+      "sim_out_label": "Velora 2.0 本地润色输出",
+      "sim_reuse": "投机草稿 Token 复用率",
+      "modes_eyebrow": "三种模式 · 一套肌肉记忆",
+      "modes_title": "为开发者、写作者与中英双语团队打造。",
+      "modes_lede": "常驻菜单栏的系统级工具，无缝运行于 Cursor、终端、飞书、Slack、邮件与浏览器，绝不抢占焦点。",
+      "m1_t": "听写并润色",
+      "m1_d": "清除口头禅与口吃、理解话中自纠、按主题智能分段与 1-2-3 列表排版，并严格保真数字、URL 与代码标识。",
+      "m2_t": "双步流式翻译",
+      "m2_d": "悬浮双语卡片先秒出润色后原文，下方流式生成译文；改完原文按 ⌘R 仅重译，按 ⌘⏎ 一键上屏。",
+      "m3_t": "语音指令",
+      "m3_d": "选中草稿说“帮我改成礼貌简洁的邮件语气”即可原地改写，或直接在光标处起草内容、悬浮卡片回答问题。",
+      "shot_hud": "说话时屏幕底部安静浮出的 HUD——不抢焦点，不挡鼠标点击。",
+      "shot_review": "双步流式翻译确认卡片，支持 ⌘⏎ 上屏与一键互换目标语言。",
+      "priv_eyebrow": "可审计的隐私边界",
+      "priv_title": "别轻信隐私声明，直接审计编译产物。",
+      "priv_lede": "许多云端语音输入法会索要「屏幕录制」权限。Velora 的 Hardened Runtime 签名权限里只有麦克风，且运行期间零后台网络连接。",
+      "priv_cmd_title": "两条终端命令在你的 Mac 上当场验真",
+      "priv_cmd_note_a": "预期权限声明仅包含",
+      "priv_cmd_note_b": "；听写时活跃网络套接字为空。",
+      "priv_xml_title": "打包签名的 Hardened Runtime 权限声明",
+      "priv_more": "查看完整安全与隐私规范 →",
+      "p1_t": "零屏幕录制权限",
+      "p1_d": "上下文术语提示仅来自 macOS 辅助功能 API（AXUIElement），绝不截屏。",
+      "p2_t": "零后台静默联网",
+      "p2_d": "更新检查（appcast.xml）严格仅由手动点击触发；无埋点 SDK、无崩溃上报。",
+      "p3_t": "密码框自动屏蔽",
+      "p3_d": "自动跳过系统安全密码框、1Password、钥匙串、Bitwarden 及语音短语展开内容。",
+      "p4_t": "纯本地存储",
+      "p4_d": "所有模型与本地记录仅存于 ~/Library/Application Support/Velora，可用 brew uninstall --zap 彻底清空。",
+      "tier_eyebrow": "按内存自适应档位 · Apache-2.0 开源权重",
+      "tier_title": "从 8 GB MacBook Air 到 64 GB Mac Studio 全覆盖。",
+      "tier_lede": "按统一内存自动推荐 ASR 与 6-bit MLX 润色模型，支持 SHA-256 校验与 HF-Mirror 国内加速，空闲 10 分钟自动卸载 GPU 显存，不与 Xcode/Docker 抢资源。",
+      "tier_l_asr": "推荐语音识别（ASR）",
+      "tier_l_pol": "本地润色模型（6-bit MLX）",
+      "tier_l_lat": "典型润色延迟",
+      "tier_l_mem": "空闲 GPU 显存策略",
+      "cmp_eyebrow": "坦诚的横向对比",
+      "cmp_title": "无订阅费，无云端锁定，不向延迟妥协。",
+      "cmp_lede": "专为 Apple Silicon macOS 14+ 用户打造：兼得云端级排版体验与可审计的离线隐私。",
+      "cmp_h_feat": "核心能力",
+      "cmp_r1": "价格与协议",
+      "cmp_v1": "永久免费（Apache-2.0）",
+      "cmp_w1": "$12–15 / 月",
+      "cmp_s1": "免费 / $8.49 / 月",
+      "cmp_h1": "买断 / 开源免费",
+      "cmp_r2": "100% 离线全链路",
+      "cmp_v2": "ASR + 润色 + 翻译全离线",
+      "cmp_w2": "云端 API",
+      "cmp_s2": "可选本地",
+      "cmp_h2": "本地识别 / 外置 LLM",
+      "cmp_r3": "屏幕录制权限",
+      "cmp_v3": "绝不索要",
+      "cmp_w3": "常索要",
+      "cmp_s3": "可选",
+      "cmp_h3": "不索要 / 可选",
+      "cmp_r4": "松键到润色上屏延迟",
+      "cmp_v4": "~0.3–0.45 秒（投机 MLX）",
+      "cmp_w4": "~0.4–1.0 秒（网络）",
+      "cmp_s4": "本地 LLM ~1.5–4.0 秒",
+      "cmp_h4": "接 Ollama ~1.5–4.0 秒",
+      "cmp_r5": "开源润色模型权重",
+      "cmp_v5": "4B & 1.7B 6-bit MLX（Apache-2.0）",
+      "cmp_w5": "闭源",
+      "cmp_s5": "闭源",
+      "cmp_h5": "仅上游 Whisper",
+      "cmp_r6": "空闲 GPU 显存自动释放",
+      "cmp_v6": "内置（默认 10 分钟）",
+      "cmp_w6": "不适用",
+      "cmp_s6": "手动",
+      "cmp_h6": "因工具而异",
+      "cta_eyebrow": "开源源码 · 开源权重",
+      "cta_title": "准备好关掉 Wi-Fi，按下 Fn 了吗？",
+      "cta_lede": "一行 Homebrew Cask 安装，随时审阅 Swift 6 源码，或深入阅读端侧 MLX 投机自草稿技术原理。",
+      "foot_tagline": "Velora 2.0 · Apache-2.0 开源 · Apple Silicon macOS 14+",
+      "foot_releases": "发行版"
+    }
+  }
+  </script>
+  <script src="/assets/site.js" defer></script>
+</body>
+</html>

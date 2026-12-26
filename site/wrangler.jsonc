@@ -1,0 +1,18 @@
+{
+  // Static Cloudflare Workers site for https://velora.novabox.ai
+  // Pure edge static assets — zero analytics proxy, zero tracking scripts.
+  //
+  // Deploy:
+  //   npx wrangler deploy --config site/wrangler.jsonc
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "velora-site",
+  "compatibility_date": "2026-08-15",
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "velora.novabox.ai", "custom_domain": true }
+  ]
+}

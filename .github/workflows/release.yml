@@ -1,0 +1,336 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0)"
+        required: true
+        type: string
+      allow_unsigned:
+        description: "Allow ad-hoc unsigned DMG dry-run (workflow_dispatch only; never published as latest)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    name: Build, Sign, Notarize & Release Velora.dmg (macOS arm64)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve & validate version metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Invalid release tag: $TAG"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=Velora-${VERSION}-arm64.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Select latest Xcode 26 toolchain & print versions
+        run: |
+          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: |
+            Velora/.build
+            .build-ci/SourcePackages
+          key: spm-macos26-${{ hashFiles('Velora/Package.resolved') }}
+          restore-keys: |
+            spm-macos26-
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Import Developer ID certificate (when signing secrets configured)
+        id: signing
+        env:
+          CERT_P12_B64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
+          CERT_PASS: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_UNSIGNED: ${{ github.event.inputs.allow_unsigned }}
+        run: |
+          if [ -z "$CERT_P12_B64" ] || [ -z "$TEAM_ID" ]; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ]; then
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              echo "Proceeding with ad-hoc unsigned dry-run DMG."
+              exit 0
+            fi
+            echo "::error::Missing APPLE_DEVELOPER_ID_CERT_P12_BASE64 or APPLE_TEAM_ID secrets for tagged release."
+            exit 1
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/velora-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+          echo "$CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/devid.p12" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          rm -f "$RUNNER_TEMP/devid.p12"
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::No 'Developer ID Application' identity found in imported certificate."
+            exit 1
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Xcode project, stamp version & build Release arm64
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          xcodegen generate
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" Apps/VeloraMac/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" Apps/VeloraMac/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :VeloraBuildCommit string $SHORT_SHA" Apps/VeloraMac/Info.plist 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :VeloraBuildCommit $SHORT_SHA" Apps/VeloraMac/Info.plist
+
+          # Build Release with default ad-hoc signing so SwiftPM resource bundles
+          # (which Xcode forces to Automatic signing) never conflict with manual
+          # Developer ID overrides; then re-sign Velora.app inside-out with Developer ID.
+          xcodebuild -project Velora.xcodeproj \
+            -scheme Velora \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath .build-ci \
+            -skipPackagePluginValidation \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            build
+
+          APP=".build-ci/Build/Products/Release/Velora.app"
+          # Strip redundant statically-linked .frameworks (e.g. sherpa-onnx / onnxruntime static xcframeworks)
+          # that Xcode embeds into Contents/Frameworks via `builtin-copy -remove-static-executable` (which
+          # replaces the static ar archive with an empty Mach-O dylib stub exporting 0 symbols).
+          # Double guard: (1) check tab-indented LC_LOAD_DYLIB lines across ALL Mach-O files in Contents/
+          # anchored on /$fw_base/, and (2) if an unreferenced framework contains a dylib, verify via
+          # `nm -gU` that it exports ZERO external symbols (i.e. an empty Xcode static-framework stub;
+          # refuse to strip any real dynamic library that exports symbols).
+          if [ -d "$APP/Contents/Frameworks" ]; then
+            LINKED_LIBS="$(find "$APP/Contents" -type f -perm +111 -print0 | xargs -0 otool -L 2>/dev/null | grep $'^\t' || true)"
+            echo "=== otool -L Velora ==="
+            otool -L "$APP/Contents/MacOS/Velora"
+            for fw in "$APP/Contents/Frameworks"/*.framework; do
+              [ -d "$fw" ] || continue
+              fw_base="$(basename "$fw")"
+              ls -la "$fw" || true
+              if ! echo "$LINKED_LIBS" | grep -Fq "/${fw_base}/"; then
+                while IFS= read -r -d '' bin; do
+                  if file -L "$bin" | grep -q "dynamically linked shared library"; then
+                    exported="$(nm -gU "$bin" 2>/dev/null | grep -v '^[[:space:]]*$' || true)"
+                    sym_count="$(if [ -n "$exported" ]; then printf '%s\n' "$exported" | wc -l | tr -d ' '; else echo 0; fi)"
+                    echo "Inspecting unreferenced dylib inside $fw_base: $bin ($(wc -c < "$bin" | tr -d ' ') bytes, exported symbols: $sym_count)"
+                    if [ -n "$exported" ]; then
+                      echo "::error::Unreferenced framework $fw contains a non-empty dynamic shared library ($bin, $sym_count exported symbols); refusing to strip silently."
+                      printf '%s\n' "$exported" | head -n 10
+                      exit 1
+                    fi
+                  fi
+                done < <(find "$fw" -type f -print0)
+                echo "Removing unlinked statically-embedded framework stub from bundle: $fw"
+                rm -rf "$fw"
+              fi
+            done
+          fi
+
+          if [ "$SIGNED" = "true" ]; then
+            # Sign nested dynamic libraries/frameworks strictly inside-out (-depth post-order)
+            find "$APP/Contents" -depth \( -name "*.dylib" -o -name "*.framework" -o -name "*.xpc" \) -print0 | \
+              while IFS= read -r -d '' item; do
+                codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$item"
+              done
+            codesign --force --options runtime --timestamp \
+              --entitlements Apps/VeloraMac/VeloraMacApp.entitlements \
+              --sign "$SIGN_IDENTITY" \
+              "$APP"
+          else
+            codesign --force --options runtime --entitlements Apps/VeloraMac/VeloraMacApp.entitlements --sign - "$APP"
+          fi
+          ls -la "$APP/Contents/Frameworks" || true
+
+      - name: Verify signature, Hardened Runtime, timestamp & minimal entitlements
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          APP=".build-ci/Build/Products/Release/Velora.app"
+          codesign --verify --deep --strict -v "$APP"
+          SIGN_INFO="$(codesign -dv "$APP" 2>&1)"
+          echo "$SIGN_INFO" | grep -q "flags=.*runtime"
+          if [ "$SIGNED" = "true" ]; then
+            echo "$SIGN_INFO" | grep -q "Timestamp="
+          fi
+          ENTITLEMENTS="$(codesign -d --entitlements :- "$APP" 2>/dev/null || true)"
+          echo "$ENTITLEMENTS" | grep -q "com.apple.security.device.audio-input"
+          if echo "$ENTITLEMENTS" | grep -qiE "screen|disable-library-validation|camera|contacts"; then
+            echo "::error::Unexpected entitlement detected in Velora.app"
+            exit 1
+          fi
+          test -d "$APP/Contents/Resources/Velora_VeloraSherpaVAD.bundle"
+          test -d "$APP/Contents/Resources/mlx-swift_Cmlx.bundle"
+          test -f "$APP/Contents/Resources/en.lproj/Localizable.strings"
+          test -f "$APP/Contents/Resources/zh-Hans.lproj/Localizable.strings"
+
+      - name: Notarize & staple Velora.app (for offline Gatekeeper verification)
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          if [ -z "$NOTARY_KEY_B64" ] || [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER_ID" ]; then
+            echo "::error::Missing Apple notarization secrets (APPLE_NOTARY_KEY_BASE64 / APPLE_NOTARY_KEY_ID / APPLE_NOTARY_ISSUER_ID)."
+            exit 1
+          fi
+          APP=".build-ci/Build/Products/Release/Velora.app"
+          APP_ZIP="$RUNNER_TEMP/Velora-app.zip"
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+          echo "$NOTARY_KEY_B64" | base64 --decode > "$KEY_PATH"
+          trap 'rm -f "$KEY_PATH" "$APP_ZIP"' EXIT
+
+          ditto -c -k --keepParent "$APP" "$APP_ZIP"
+          xcrun notarytool submit "$APP_ZIP" \
+            --key "$KEY_PATH" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+
+      - name: Build compressed DMG & sign DMG
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+        run: |
+          chmod +x scripts/build_dmg.sh
+          mkdir -p dist
+          DMG="dist/$DMG_NAME"
+          scripts/build_dmg.sh ".build-ci/Build/Products/Release/Velora.app" "$DMG" "Velora $APP_VERSION"
+          if [ "$SIGNED" = "true" ]; then
+            codesign --force --sign "$SIGN_IDENTITY" --timestamp "$DMG"
+          fi
+
+      - name: Notarize & staple DMG with Apple notarytool
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          NOTARY_KEY_B64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+        run: |
+          DMG="dist/$DMG_NAME"
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+          echo "$NOTARY_KEY_B64" | base64 --decode > "$KEY_PATH"
+          trap 'rm -f "$KEY_PATH"' EXIT
+
+          xcrun notarytool submit "$DMG" \
+            --key "$KEY_PATH" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature -v "$DMG"
+
+      - name: Generate SHA256SUMS.txt & Sparkle appcast.xml
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+        run: |
+          DMG="dist/$DMG_NAME"
+          DMG_SIZE="$(stat -f%z "$DMG")"
+          (cd dist && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
+          PUB_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+          cat > dist/appcast.xml <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <channel>
+              <title>Velora Releases</title>
+              <link>https://velora.novabox.ai</link>
+              <description>100% on-device macOS voice dictation for Apple Silicon.</description>
+              <language>en</language>
+              <item>
+                <title>Velora ${APP_VERSION}</title>
+                <pubDate>${PUB_DATE}</pubDate>
+                <sparkle:version>${BUILD_NUMBER}</sparkle:version>
+                <sparkle:shortVersionString>${APP_VERSION}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+                <link>https://github.com/0x5446/velora/releases/tag/${RELEASE_TAG}</link>
+                <enclosure
+                  url="https://github.com/0x5446/velora/releases/download/${RELEASE_TAG}/${DMG_NAME}"
+                  sparkle:version="${BUILD_NUMBER}"
+                  sparkle:shortVersionString="${APP_VERSION}"
+                  length="${DMG_SIZE}"
+                  type="application/octet-stream" />
+              </item>
+            </channel>
+          </rss>
+          EOF
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          DMG_NAME: ${{ steps.meta.outputs.dmg_name }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "dist/$DMG_NAME" \
+            dist/SHA256SUMS.txt \
+            dist/appcast.xml \
+            --title "Velora $APP_VERSION" \
+            --generate-notes
+
+      - name: Upload workflow artifacts (dry-run / inspection)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: velora-macos-${{ steps.meta.outputs.version }}
+          path: dist/
+
+      - name: Clean up ephemeral signing keychain
+        if: always() && env.KEYCHAIN_PATH != ''
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" || true
+          rm -f "$RUNNER_TEMP/devid.p12"

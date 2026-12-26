@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>0.3s Local Voice Polishing on Apple Silicon with Speculative Self-Drafting in MLX — Velora</title>
+  <meta name="description" content="How Velora 2.0 turns raw streaming speech into structured, self-corrected text in ~300 ms — offline, with zero Screen Recording permission and zero cloud APIs.">
+  <meta property="og:title" content="0.3s Local Voice Polishing on Apple Silicon with Speculative Self-Drafting in MLX">
+  <meta property="og:description" content="Architecture deep dive: PredictedOutputTokenIterator, MLXExecutionGate, pause-chunked Qwen3-ASR, and distractor-hardened Apache-2.0 polishing models.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://velora.novabox.ai/blog/speculative-mlx/">
+  <link rel="icon" href="/favicon.png">
+  <meta name="theme-color" content="#08090c">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" width="28" height="28" alt="Velora">
+        <span>Velora</span>
+        <span class="brand-badge">2.0</span>
+      </a>
+      <div class="nav-links">
+        <a href="/#simulator" class="hide-sm">Demo</a>
+        <a href="/#privacy" class="hide-sm">Privacy</a>
+        <a href="/#tiers" class="hide-sm">Models</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <a class="btn btn-sm btn-primary" href="/download">Download</a>
+      </div>
+    </div>
+  </nav>
+
+  <article class="article">
+    <div class="section-eyebrow">Engineering Deep Dive · Apple Silicon MLX</div>
+    <h1>0.3s Local Voice Polishing on Apple Silicon with Speculative Self-Drafting in MLX</h1>
+    <p><strong>How Velora 2.0 turns raw streaming speech into structured, self-corrected text in ~300 ms — offline, with zero Screen Recording permission and zero cloud APIs.</strong></p>
+
+    <h2>The Latency–Quality Trap in Local Voice Dictation</h2>
+    <p>Every macOS voice dictation app faces the same brutal tradeoff:</p>
+    <ul>
+      <li><strong>Cloud apps</strong> hide a fast LLM behind a server and often ask for <strong>Screen Recording</strong> permission to capture visual context — shipping your voice and screen pixels to the cloud for $12–15/month.</li>
+      <li><strong>Local apps</strong> usually stop at raw Whisper output (fillers, stutters, unformatted walls of text), or bolt on a local Ollama/LM Studio pass <em>after</em> you release the hotkey — adding <strong>1.5–4.0 seconds</strong> of dead air after every utterance.</li>
+    </ul>
+    <p>When we built <strong>Velora 2.0</strong> (Apache-2.0, native Swift 6 + Apple Silicon MLX), we refused both compromises:</p>
+    <blockquote>
+      Press <code>Fn</code>. Speak naturally for 5–45 seconds (stutters, self-corrections, code-switching, lists). Release <code>Fn</code>. Clean, structured text lands at your cursor in ~0.3–0.5 seconds — with Wi-Fi turned off.
+    </blockquote>
+    <p>The trick that makes this possible is <strong>Speculative Self-Drafting</strong>: using the <em>previous</em> polished output generated while you were still speaking as a <strong>draft sequence</strong> to verify in parallel during the final MLX decode pass.</p>
+
+    <h2>1. Architecture Overview</h2>
+    <p>Velora 2.0 runs entirely in-process inside a native Swift 6 menu-bar binary (<code>Velora.app</code>) — no Python sidecar, no Ollama daemon, no Electron shell:</p>
+    <pre class="code"><code>Microphone (16 kHz PCM)
+   │
+   ├─► Mode A (Ultra-Light / 8–16 GB): Streaming X-ASR (sherpa-onnx, ~140 MB, 480 ms chunks)
+   ├─► Mode B (Flagship / 16–24 GB+): Silero VAD v6.3 (&lt; 0.5 ms/frame) → Pause-Chunked Qwen3-ASR (MLX)
+   │                                  + Anti-Echo Guard + Hotword Beam / Prompt Biasing
+   │
+   ▼  (on every speech pause / endpoint WHILE YOU ARE STILL SPEAKING)
+RollingComposer (Swift Actor)
+   │   • Generates rolling draft D_k on GPU during pauses
+   │   • Cancels in-flight draft immediately if tail ASR needs the GPU (MLXExecutionGate)
+   │
+   ▼  (on hotkey release — final transcript T_final)
+PredictedOutputTokenIterator (Custom MLX-Swift Speculative Verifier)
+   │   • Feeds previous draft tokens D_{k-1} into a single batched prefill/verify step
+   │   • Accepts matching prefix + unchanged suffix tokens in parallel (1 forward pass for N tokens)
+   │   • Only decodes the newly spoken tail autoregressively
+   │
+   ▼
+Deterministic Preservation Guards + Lossless Pasteboard Insertion (Cmd+V + Clipboard Restore)</code></pre>
+
+    <h2>2. Why Speculative Self-Drafting Works So Well for Dictation</h2>
+    <p>In normal autoregressive LLM decoding on Apple Silicon, generation is <strong>memory-bandwidth bound</strong>: each output token requires streaming the full model weights from unified memory (~200 GB/s on M2/M3 Pro, ~100 GB/s on base M-series). Decoding 120 polished tokens on a 4B 6-bit model (~3.1 GB) takes ~1.8 seconds after you stop speaking.</p>
+    <p>Voice dictation has a structural property general chat does <em>not</em> have: when you speak a 25-second paragraph and pause briefly at second 18, Velora has <strong>already polished seconds 0–18</strong> (<code>D_{k-1}</code>) during your pause while you kept talking. When you finish at second 25, <strong>70–85% of the final polished output <code>Y_final</code> is token-for-token identical to <code>D_{k-1}</code></strong>.</p>
+    <p>Instead of decoding <code>Y_final</code> from token 0 after release, our custom <code>PredictedOutputTokenIterator</code> (published in <a href="https://github.com/0x5446/mlx-swift-lm"><code>0x5446/mlx-swift-lm</code></a> on top of official <code>ml-explore/mlx-swift 0.33.1</code>):</p>
+    <ol>
+      <li><strong>Prefills</strong> the prompt together with chunks of the previous draft tokens <code>D_{k-1}</code> in a <strong>single compute-bound forward pass</strong> (leveraging MLX's <code>affine qmv_mma</code> kernels).</li>
+      <li><strong>Verifies</strong> draft tokens in parallel: every token matching greedy argmax is accepted at once — up to 8–16× faster than sequential decoding.</li>
+      <li><strong>Resynchronizes</strong> only at the few tokens that changed (e.g., a late self-correction like <em>"actually make that Thursday"</em>) and decodes the short final tail autoregressively.</li>
+    </ol>
+
+    <h3>Benchmark Table 1 — Autoregressive vs. Speculative Self-Drafting Latency</h3>
+    <p><em>Hardware note: Exact release numbers against the published <code>Velora-Polish-v7.2-OSS</code> HuggingFace weights and test Mac chip/RAM spec will be stamped here on the <code>v2.0.0</code> release.</em></p>
+    <div class="table-wrap my-18">
+      <table>
+        <thead>
+          <tr>
+            <th>Polish Pipeline</th>
+            <th>Weight Size</th>
+            <th>Draft Reuse</th>
+            <th>Release→Polish P50</th>
+            <th>Release→Polish P95</th>
+            <th>Recommended Mac</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Autoregressive 4B (6-bit, no drafting)</td>
+            <td>3.1 GB</td>
+            <td>0%</td>
+            <td>~1,450 ms</td>
+            <td>~2,600 ms</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td class="hl">Speculative 4B (v7.2-OSS 6-bit)</td>
+            <td>3.1 GB</td>
+            <td>~75–85%</td>
+            <td class="hl">~460 ms</td>
+            <td>~780 ms</td>
+            <td>24 GB+ RAM</td>
+          </tr>
+          <tr>
+            <td class="hl">Speculative 1.7B (v7.2-OSS 6-bit)</td>
+            <td>1.35 GB</td>
+            <td>~75–85%</td>
+            <td class="hl">~280–365 ms</td>
+            <td>~580 ms</td>
+            <td>8–16 GB RAM</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>3. Sharing One Apple Silicon GPU Between ASR and Polishing</h2>
+    <p>Running <strong>Qwen3-ASR</strong> (pause-chunked on Metal) and <strong>Velora-Polish</strong> (speculative drafts on Metal) concurrently in the same process requires coordination so speculative drafts never starve the final tail ASR chunk:</p>
+    <ol>
+      <li><strong><code>MLXExecutionGate</code></strong>: A priority-aware async gate serializing MLX graph evaluations (<code>userInitiated</code> final release &gt; <code>medium</code> pause-chunk ASR &gt; <code>utility</code> speculative draft &gt; <code>background</code> GPU cache trim).</li>
+      <li><strong>Preemptive Tail Cancellation</strong>: The moment pause-chunked Qwen3-ASR detects final audio tail on hotkey release, <code>RollingComposer.cancelInFlightDraft()</code> cancels any in-progress speculative draft so final ASR grabs Metal immediately.</li>
+      <li><strong>Idle GPU Auto-Unload + Zero-Delay Cold Wake</strong>: Velora releases MLX weights after 10 minutes idle (configurable: <code>5m / 10m / 30m / Never</code>) while keeping ~140 MB CPU X-ASR warm. When you press <code>Fn</code> an hour later, X-ASR streams live captions at <strong>0 ms</strong> while MLX reloads in the background during your speech.</li>
+    </ol>
+
+    <h2>4. Training Purpose-Built Open Polishers (<code>Velora-Polish-v7.2-OSS</code>)</h2>
+    <p>Generic 1.7B–4B instruct models fail at voice polishing in predictable ways: answering questions instead of transcribing them, forcing bullet lists on casual Slack replies, or hallucinating screen terms that were never spoken. Our Apache-2.0 <strong>4B</strong> and <strong>1.7B</strong> 6-bit MLX models are fine-tuned on a unified multi-task schema (<code>dictate</code>, <code>translate</code>, <code>command</code>) with:</p>
+    <ul>
+      <li><strong>Long pure-prose negative examples</strong> (300–650 char multi-paragraph emails/docs with zero lists) paired with structured list positives so flowing prose never turns into robotic bullet spam.</li>
+      <li><strong>Distractor-hardened <code>&lt;terms&gt;</code> conditioning</strong>: mixing 3–6 unrelated technical distractors into every synthetic term example so the model fixes phonetic ASR slips while achieving <strong>0% hallucination</strong> on unspoken screen terms.</li>
+      <li><strong>6-bit MLX quantization over 4-bit</strong>: preserves code-switching fidelity, self-correction accuracy, and deterministic number/URL/identifier preservation.</li>
+    </ul>
+
+    <h3>Benchmark Table 2 — Verified <code>v7.2-OSS</code> Open Weights (386 Held-Out Cases, BF16 Ref; MLX 6-bit Live)</h3>
+    <div class="table-wrap my-18">
+      <table>
+        <thead>
+          <tr>
+            <th>Published Model (Apache-2.0)</th>
+            <th>MLX 6-bit Size</th>
+            <th>E_struct_v72 (Neg)</th>
+            <th>E_en_dev_v72 (Halluc.)</th>
+            <th>E2 AEC / Neg</th>
+            <th>E6 Literal / E7 Cmd</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="hl"><a href="https://huggingface.co/0x5446/Velora-Polish-1.7B-v7.2-OSS-mlx-6bit">Velora-Polish-1.7B-v7.2-OSS</a></td>
+            <td>1.35 GB</td>
+            <td class="hl">90.0% (100% neg)</td>
+            <td class="hl">90.0% (0.0%)</td>
+            <td>70.8% / 8.3%</td>
+            <td>98.0% / 100%</td>
+          </tr>
+          <tr>
+            <td class="hl"><a href="https://huggingface.co/0x5446/Velora-Polish-4B-v7.2-OSS-mlx-6bit">Velora-Polish-4B-v7.2-OSS</a></td>
+            <td>3.1 GB</td>
+            <td class="hl">85.0% (100% neg)</td>
+            <td class="hl">93.3% (0.0%)</td>
+            <td class="hl">85.4% / 0.0%</td>
+            <td class="hl">100% / 100%</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>5. Privacy You Can Audit With Two Shell Commands</h2>
+    <pre class="code"><code># 1. Inspect embedded Hardened Runtime entitlements (ZERO Screen Recording permission)
+codesign -d --entitlements :- /Applications/Velora.app
+
+# 2. Verify zero open network sockets while dictating
+lsof -i -a -p "$(pgrep -x Velora)"</code></pre>
+    <p>The only hardware entitlement is <code>com.apple.security.device.audio-input</code>. Update checks are strictly manual-only, and password fields / password managers (1Password, Keychain, Bitwarden, KeePassXC) are always skipped.</p>
+
+    <h2>Try Velora 2.0 (Apache-2.0, Free Forever)</h2>
+    <pre class="code"><code>brew install --cask 0x5446/velora/velora</code></pre>
+    <p>
+      <a href="https://github.com/0x5446/velora">GitHub Repository</a> ·
+      <a href="/">velora.novabox.ai</a> ·
+      <a href="/privacy">Security &amp; Privacy</a>
+    </p>
+  </article>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span>Velora 2.0 · Apache-2.0 Open Source</span>
+      <div class="foot-links">
+        <a href="/">Home</a>
+        <a href="/privacy">Privacy</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <a href="https://github.com/0x5446/velora/blob/main/LICENSE">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

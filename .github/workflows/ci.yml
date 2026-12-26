@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "m*/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-build-and-test:
+    name: Build & Test Velora (macOS arm64)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Select latest Xcode 26 toolchain & print versions
+        run: |
+          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$LATEST_XCODE" ]; then
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: |
+            Velora/.build
+            .build-ci/SourcePackages
+          key: spm-macos26-${{ hashFiles('Velora/Package.resolved') }}
+          restore-keys: |
+            spm-macos26-
+
+      - name: Run Swift package tests
+        working-directory: Velora
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project & build Release (default ad-hoc signing)
+        run: |
+          xcodegen generate
+          xcodebuild -project Velora.xcodeproj \
+            -scheme Velora \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath .build-ci \
+            -skipPackagePluginValidation \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            build
+
+      - name: Verify code signature, Hardened Runtime, entitlements & resource bundles
+        run: |
+          APP=".build-ci/Build/Products/Release/Velora.app"
+          codesign --verify -v "$APP"
+          codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime"
+          ENTITLEMENTS="$(codesign -d --entitlements :- "$APP" 2>/dev/null || true)"
+          echo "$ENTITLEMENTS" | grep -q "com.apple.security.device.audio-input"
+          if echo "$ENTITLEMENTS" | grep -qiE "screen|disable-library-validation|camera|contacts"; then
+            echo "::error::Unexpected entitlement detected in Velora.app"
+            exit 1
+          fi
+          test -d "$APP/Contents/Resources/Velora_VeloraSherpaVAD.bundle"
+          test -f "$APP/Contents/Resources/Velora_VeloraSherpaVAD.bundle/Contents/Resources/silero_vad.onnx" || \
+            test -f "$APP/Contents/Resources/Velora_VeloraSherpaVAD.bundle/silero_vad.onnx"
+          test -d "$APP/Contents/Resources/mlx-swift_Cmlx.bundle"
+          test -f "$APP/Contents/Resources/en.lproj/Localizable.strings"
+          test -f "$APP/Contents/Resources/zh-Hans.lproj/Localizable.strings"
+          test -f "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+          test -f "$APP/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+          echo "Verified Velora.app Hardened Runtime, minimal entitlements, resource bundles, and EN/ZH localizations."
+
+  python-tests:
+    name: Python Pipeline Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Run finetune, localization, website & public repo hygiene tests
+        run: |
+          python3 -W error -m unittest -v scripts/finetune/test_v7_pipeline.py
+          python3 -W error -m unittest -v scripts/test_localization.py
+          python3 -W error -m unittest -v scripts/test_website.py
+          if git grep -En "(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|DEVELOPMENT_TEAM[[:space:]]*[:=][[:space:]]*[\"']?[A-Z0-9]{10}|BEGIN [A-Z ]*PRIVATE KEY|(^|[^A-Za-z0-9_])(hf|ghp|github_pat)_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,})" -- ':!.github/workflows/ci.yml'; then
+            echo "::error::Personal machine path, hardcoded team ID, or secret token leaked into public repository"
+            exit 1
+          fi

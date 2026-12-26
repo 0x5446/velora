@@ -1,0 +1,40 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "NSMicrophoneUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velora only accesses your microphone while dictating. All audio is processed 100% locally on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velora 仅在你按下听写快捷键时访问麦克风，所有音频 100% 在这台 Mac 本地处理。"
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velora only uses Apple on-device speech recognition if you explicitly enable it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velora 仅在你手动启用时才会使用 Apple 端侧语音识别。"
+          }
+        }
+      }
+    }
+  }
+}

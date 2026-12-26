@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy &amp; Security — Velora</title>
+  <meta name="description" content="Velora 2.0 runs 100% on-device on Apple Silicon with zero Screen Recording permission and zero background network activity.">
+  <link rel="icon" href="/favicon.png">
+  <meta name="theme-color" content="#08090c">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" width="28" height="28" alt="Velora">
+        <span>Velora</span>
+        <span class="brand-badge">2.0</span>
+      </a>
+      <div class="nav-links">
+        <a href="/#simulator" class="hide-sm">Demo</a>
+        <a href="/#privacy" class="hide-sm">Privacy</a>
+        <a href="/blog/speculative-mlx/">Tech Blog</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="article">
+    <div class="section-eyebrow">Auditable Privacy</div>
+    <h1>Your voice never leaves your Mac.</h1>
+    <p>Velora 2.0 is engineered from the ground up as a 100% on-device Apple Silicon voice dictation, polishing, and translation app. There are no user accounts, no cloud inference servers, no analytics SDKs, and no telemetry endpoints.</p>
+
+    <h2>1. Audit the Compiled Binary Yourself</h2>
+    <p>You never have to take a privacy policy on faith. Run these two commands directly against your installed app:</p>
+    <pre class="code"><code># Verify Hardened Runtime entitlements (ONLY Microphone — ZERO Screen Recording)
+codesign -d --entitlements :- /Applications/Velora.app
+
+# Verify zero open network sockets while dictating (or run in Airplane Mode)
+lsof -i -a -p "$(pgrep -x Velora)"</code></pre>
+
+    <h2>2. Zero Screen Recording Permission</h2>
+    <p>Velora's Hardened Runtime entitlement plist declares only <code>com.apple.security.device.audio-input</code>. Velora never captures screenshots and never requests macOS Screen Recording, Camera, Contacts, or Location permissions. Active-window terminology hints come solely from macOS Accessibility APIs (<code>AXUIElement</code>).</p>
+
+    <h2>3. Zero Background Network Activity</h2>
+    <p>Velora makes explicit, user-initiated HTTPS requests in only two places:</p>
+    <ul>
+      <li><strong>In-app Model Manager</strong>: Only when you explicitly click <em>Download</em> to fetch SHA-256 verified weights from HuggingFace (or <code>hf-mirror.com</code> if you select the China mirror).</li>
+      <li><strong>Manual Update Check</strong>: Only when you explicitly click <em>Check for Updates…</em>, which fetches <code>https://github.com/0x5446/velora/releases/latest/download/appcast.xml</code> over HTTPS with XML external entity resolution disabled. Velora never checks for updates automatically on launch or in the background.</li>
+    </ul>
+
+    <h2>4. Password Fields &amp; Password Managers Always Blocked</h2>
+    <p>Before reading Accessibility context or recording local learning signals, Velora checks <code>IsSecureEventInputEnabled()</code>, <code>kAXSecureTextFieldSubrole</code>, and known password manager bundle IDs (1Password, Keychain Access, Bitwarden, KeePassXC, Dashlane). Expanded voice snippets are also excluded from local correction journals so personal emails, addresses, or phone numbers are never logged.</p>
+
+    <h2>5. Local-Only Storage &amp; Clean Uninstall</h2>
+    <ul>
+      <li>On-device model weights: <code>~/Library/Application Support/Velora/Models/</code></li>
+      <li>Local dictionary, snippets, and optional history: <code>~/Library/Application Support/Velora/</code></li>
+      <li>Clear local history in one click inside Settings, or remove everything with <code>brew uninstall --zap velora</code>.</li>
+    </ul>
+
+    <h2>6. Vulnerability Disclosure</h2>
+    <p>If you discover a security or privacy issue, please report it privately via <a href="https://github.com/0x5446/velora/security/advisories">GitHub Private Vulnerability Reporting</a> rather than opening a public issue.</p>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span>Velora 2.0 · Apache-2.0 Open Source</span>
+      <div class="foot-links">
+        <a href="/">Home</a>
+        <a href="/blog/speculative-mlx/">Tech Blog</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <a href="https://github.com/0x5446/velora/blob/main/LICENSE">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

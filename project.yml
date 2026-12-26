@@ -1,0 +1,146 @@
+name: Velora
+options:
+  bundleIdPrefix: app.velora
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - zh-Hans
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+packages:
+  Velora:
+    path: Velora
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  VeloraMacApp:
+    type: application
+    platform: macOS
+    productName: Velora
+    sources:
+      - path: Apps/SharedPrototype
+      - path: Apps/VeloraMac
+    dependencies:
+      - package: Velora
+        product: Velora
+      - package: Velora
+        product: VeloraXASR
+      - package: Velora
+        product: VeloraSherpaVAD
+      # In-process MLX polisher; uses upstream mlx-swift + public mlx-swift-lm
+      # fork (see Velora/Package.swift). Must be built with xcodebuild so the
+      # MLX Metal shaders are compiled into mlx-swift_Cmlx.bundle.
+      - package: Velora
+        product: VeloraMLX
+      - package: Velora
+        product: VeloraQwenASR
+    info:
+      path: Apps/VeloraMac/Info.plist
+      properties:
+        CFBundleDisplayName: Velora
+        CFBundleIdentifier: app.velora.mac
+        CFBundleName: Velora
+        CFBundleShortVersionString: "2.0"
+        CFBundlePackageType: APPL
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: ""
+        NSMicrophoneUsageDescription: "Velora only accesses your microphone while dictating. All audio is processed 100% locally on this Mac."
+        NSSpeechRecognitionUsageDescription: "Velora only uses Apple on-device speech recognition if you explicitly enable it."
+        LSUIElement: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.velora.mac
+        PRODUCT_NAME: Velora
+        PRODUCT_MODULE_NAME: VeloraMacApp
+        # Default to ad-hoc signing so external contributors can build out of
+        # the box without an Apple Developer account. For stable macOS TCC
+        # Accessibility grants across rebuilds, copy LocalSigning.xcconfig.example
+        # to LocalSigning.xcconfig (gitignored) with your DEVELOPMENT_TEAM.
+        ENABLE_HARDENED_RUNTIME: true
+        CODE_SIGN_ENTITLEMENTS: Apps/VeloraMac/VeloraMacApp.entitlements
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  VeloraiOS:
+    type: application
+    platform: iOS
+    productName: Velora
+    sources:
+      - path: Apps/SharedPrototype
+      - path: Apps/VeloraiOS
+    dependencies:
+      - target: VeloraKeyboard
+        embed: true
+      - package: Velora
+        product: Velora
+    info:
+      path: Apps/VeloraiOS/Info.plist
+      properties:
+        CFBundleDisplayName: Velora
+        CFBundleIdentifier: app.velora.ios
+        CFBundleName: Velora
+        CFBundlePackageType: APPL
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: "Velora only accesses your microphone while dictating. All audio is processed 100% locally on this device."
+        NSSpeechRecognitionUsageDescription: "Velora only uses Apple on-device speech recognition if you explicitly enable it."
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: app.velora.ios
+            CFBundleURLSchemes:
+              - velora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.velora.ios
+        PRODUCT_NAME: Velora
+        PRODUCT_MODULE_NAME: VeloraiOS
+        SUPPORTS_MACCATALYST: false
+        CODE_SIGN_ENTITLEMENTS: Apps/VeloraiOS/VeloraiOS.entitlements
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  VeloraKeyboard:
+    type: app-extension
+    platform: iOS
+    productName: VeloraKeyboard
+    sources:
+      - path: Apps/VeloraKeyboard
+    dependencies:
+      - package: Velora
+        product: Velora
+    info:
+      path: Apps/VeloraKeyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Velora
+        CFBundleIdentifier: app.velora.ios.keyboard
+        CFBundleName: Velora
+        CFBundlePackageType: XPC!
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).KeyboardViewController"
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: mul
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.velora.ios.keyboard
+        PRODUCT_NAME: VeloraKeyboard
+        PRODUCT_MODULE_NAME: VeloraKeyboard
+        CODE_SIGN_ENTITLEMENTS: Apps/VeloraKeyboard/VeloraKeyboard.entitlements
+schemes:
+  Velora:
+    build:
+      targets:
+        VeloraMacApp: all
+    run:
+      config: Debug
+  VeloraiOS:
+    build:
+      targets:
+        VeloraiOS: all
+        VeloraKeyboard: all
+    run:
+      config: Debug

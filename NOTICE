@@ -1,0 +1,12 @@
+Velora
+Copyright 2026 Velora Contributors (0x5446)
+
+This product includes software and models developed by third-party open-source projects:
+
+- sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx) — Apache License 2.0
+- ONNX Runtime (https://github.com/microsoft/onnxruntime, statically linked via sherpa-onnx) — MIT License
+- Silero VAD v6.3 (https://github.com/snakers4/silero-vad) — MIT License
+- mlx-swift (https://github.com/ml-explore/mlx-swift) — MIT License
+- mlx-swift-lm & 0x5446/mlx-swift-lm predicted-outputs fork (https://github.com/ml-explore/mlx-swift-lm, https://github.com/0x5446/mlx-swift-lm) — MIT License
+- swift-transformers (https://github.com/huggingface/swift-transformers) — Apache License 2.0
+- Qwen3 & Qwen3-ASR (https://github.com/QwenLM/Qwen3) — Apache License 2.0
