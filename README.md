@@ -7,7 +7,7 @@
 **Press `Fn`. Speak naturally. Clean, structured text lands at your cursor in ~0.3s — 100% offline.**
 
 Native Swift 6 + Apple Silicon MLX voice dictation, two-step streaming translation, and voice commands.<br/>
-**Zero cloud. Zero Screen Recording permission. Open-source code & open weights (`Apache-2.0`). Free forever.**
+**Zero cloud. Zero Screen Recording permission. Core macOS dictation &amp; open weights (`Apache-2.0`): $0 forever.**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-0A84FF?style=flat-square)](#requirements)
 [![Swift](https://img.shields.io/badge/Swift-6%20%2B%20MLX-F05138?style=flat-square)](Velora/Package.swift)
@@ -15,7 +15,7 @@ Native Swift 6 + Apple Silicon MLX voice dictation, two-step streaming translati
 [![License](https://img.shields.io/badge/license-Apache--2.0-8B5CF6?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/website-velora.novabox.ai-111827?style=flat-square)](https://velora.novabox.ai)
 
-[Website](https://velora.novabox.ai) · [Technical Deep Dive](docs/launch/TECH_BLOG_SPECULATIVE_MLX.md) · [English](README.md) · [简体中文](README.zh-CN.md)
+[Website](https://velora.novabox.ai) · [Technical Deep Dive](docs/launch/TECH_BLOG_SPECULATIVE_MLX.md) · [Pro &amp; Enterprise Roadmap](https://velora.novabox.ai/pro/) · [English](README.md) · [简体中文](README.zh-CN.md)
 
 </div>
 
@@ -92,7 +92,7 @@ See [SECURITY.md](SECURITY.md) for full details and vulnerability reporting.
 
 | Feature | **Velora 2.0** | Wispr Flow / Typeless | Superwhisper | VoiceInk / Handy |
 |---|---|---|---|---|
-| **Price** | **$0 Forever (Apache-2.0)** | $12–15 / mo | Free / $8.49 / mo | Paid / Free OSS |
+| **Price** | **Core: $0 Forever (Apache-2.0)** | $12–15 / mo | Free / $8.49 / mo | Paid / Free OSS |
 | **100% Offline Inference** | **Yes (ASR + Polish + Translate)** | No (Cloud API) | Optional local | Local ASR (mostly raw / external LLM) |
 | **Screen Recording Permission** | **Never Requested** | Often requested | Optional | Never / Optional |
 | **Release → Polished Text Latency** | **~0.3–0.45s (Speculative MLX)** | ~0.4–1.0s (Network) | ~1.5–4.0s local LLM | ~1.5–4.0s w/ Ollama |
@@ -209,6 +209,20 @@ site/                    Official website (https://velora.novabox.ai) — Cloudf
 docs/                    Architecture specs, model strategy, evaluation plans & launch kit (docs/launch/)
 scripts/                 Build, DMG/notarization, localization/website tests & v7.2 fine-tuning pipeline
 ```
+
+## Open-Core Sustainability & Roadmap
+
+**Our Core Commitment:** Velora's core macOS dictation, two-step streaming translation, voice commands, local auto-hotword learning, and `Velora-Polish` open weights will **always remain Apache-2.0 and $0 forever** — zero accounts, zero telemetry, zero paywalls on core dictation.
+
+To fund long-term independent development without ever compromising local privacy (we enforce **100% Zero Data Retention & zero training on user data** across every tier — privacy is never paywalled), we are building optional paid add-ons:
+
+- **Velora Pro** *(optional)* — 100% local bot-free meeting notes & batch audio/video transcription, overnight on-device Personal LoRA style adaptation, local Git repository / Obsidian vault semantic context, and Voice-to-Agent MCP workflows.
+- **Velora Enterprise** *(optional)* — MDM `.pkg` deployment (Jamf / Kandji), offline weight mirrors, encrypted shared team glossaries, zero-egress compliance dossier, and private domain fine-tuning.
+- **Velora iOS + E2EE Sync** *(planned)* — iPhone companion with private Mac compute bridge (`Mac-as-a-Brain`), optional 100% ZDR zero-training cloud acceleration when your Mac is asleep, and true end-to-end encrypted cross-device sync.
+
+Vote on what we build first or request an enterprise compliance pilot (zero third-party trackers): **[velora.novabox.ai/pro](https://velora.novabox.ai/pro/)** · **[GitHub Discussions](https://github.com/0x5446/velora/discussions)**.
+
+---
 
 ## Contributing & License
 

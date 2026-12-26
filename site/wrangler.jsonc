@@ -1,17 +1,35 @@
 {
-  // Static Cloudflare Workers site for https://velora.novabox.ai
-  // Pure edge static assets — zero analytics proxy, zero tracking scripts.
+  // Cloudflare Workers + SQLite Durable Object site for https://velora.novabox.ai
+  // Zero third-party trackers, zero cookies, zero external analytics.
+  // Static pages stay 100% edge-cached; only /api/* runs the first-party waitlist Worker.
   //
   // Deploy:
   //   npx wrangler deploy --config site/wrangler.jsonc
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "velora-site",
+  "main": "./worker.js",
   "compatibility_date": "2026-08-15",
   "assets": {
     "directory": "./public",
+    "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
   },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WAITLIST_STORE",
+        "class_name": "WaitlistStore"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WaitlistStore"]
+    }
+  ],
   "routes": [
     { "pattern": "velora.novabox.ai", "custom_domain": true }
   ]

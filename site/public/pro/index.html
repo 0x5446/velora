@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velora Pro, iOS &amp; Enterprise Roadmap — Velora</title>
+  <meta name="description" content="Core macOS dictation &amp; open weights are Apache-2.0 and $0 forever. Vote on optional Velora Pro features, iOS + E2EE Sync, or request an Enterprise compliance pilot.">
+  <meta property="og:title" content="Velora Pro, iOS &amp; Enterprise Roadmap">
+  <meta property="og:description" content="Core macOS dictation is Apache-2.0 &amp; $0 forever. Vote on optional privacy-first Pro features or request an Enterprise compliance pilot — zero third-party trackers.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://velora.novabox.ai/pro/">
+  <link rel="icon" href="/favicon.png">
+  <meta name="theme-color" content="#08090c">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" width="28" height="28" alt="Velora">
+        <span>Velora</span>
+        <span class="brand-badge">2.0</span>
+      </a>
+      <div class="nav-links">
+        <a href="/#simulator" class="hide-sm" data-i18n="nav_demo">Demo</a>
+        <a href="/#privacy" class="hide-sm" data-i18n="nav_privacy">Privacy</a>
+        <a href="/pro/" data-i18n="nav_pro">Pro &amp; Enterprise</a>
+        <a href="/blog/speculative-mlx/" data-i18n="nav_blog">Tech Blog</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" id="lang-en" class="active" aria-pressed="true">EN</button>
+          <button type="button" id="lang-zh" aria-pressed="false">中文</button>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero pro-hero">
+    <div class="wrap">
+      <div class="offline-pill">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span data-i18n="pro_pill">Zero Third-Party Trackers · 100% First-Party Waitlist</span>
+      </div>
+      <h1>
+        <span data-i18n="pro_h1_a">Core dictation is $0 forever.</span><br>
+        <span class="gradient-text" data-i18n="pro_h1_b">Help shape Velora Pro &amp; Enterprise.</span>
+      </h1>
+      <p class="hero-sub" data-i18n="pro_sub">
+        Velora's core macOS dictation, streaming translation, voice commands, and open weights remain Apache-2.0 and free forever. Vote on which optional add-ons we build first — or request an enterprise zero-egress compliance pilot.
+      </p>
+    </div>
+  </header>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="pledge-banner mb-28">
+        <strong data-i18n="pledge_title">Unconditional Privacy Pledge (All Tiers):</strong>
+        <span data-i18n="pledge_body">100% Zero Data Retention (ZDR) and zero training on user audio or text across every tier — free or paid, on-device or optional cloud. We never paywall basic privacy, and this page uses zero third-party analytics or cookies.</span>
+      </div>
+
+      <div class="grid-2 pro-grid">
+        <div class="card pro-card">
+          <div class="section-eyebrow" data-i18n="p_eyebrow">Track 1 · Individual Power Users</div>
+          <h2 class="pro-card-h2" data-i18n="p_title">Velora Pro &amp; iOS Waitlist</h2>
+          <p class="pro-card-desc" data-i18n="p_desc">
+            Select the capabilities you would actually pay for (target: $49–$69 one-time Pro or $4.99/mo iOS + E2EE Sync). Founding members get early-bird pricing.
+          </p>
+
+          <form id="pro-form" class="waitlist-form" novalidate>
+            <fieldset class="choice-list">
+              <legend class="choice-legend" data-i18n="p_legend">Vote for your top priorities (select 1+):</legend>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="meeting_notes" checked>
+                <span class="choice-body">
+                  <span class="choice-head">
+                    <strong data-i18n="f_meeting_t">100% Local Bot-Free Meeting Notes &amp; Batch Transcription</strong>
+                    <span class="vote-pill" data-vote-key="meeting_notes">0</span>
+                  </span>
+                  <span class="choice-sub" data-i18n="f_meeting_d">Offline meeting capture + speaker diarization + action items &amp; audio/video file transcription. No meeting bot joining your calls.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="personal_lora">
+                <span class="choice-body">
+                  <span class="choice-head">
+                    <strong data-i18n="f_lora_t">Overnight On-Device Personal LoRA Style Brain</strong>
+                    <span class="vote-pill" data-vote-key="personal_lora">0</span>
+                  </span>
+                  <span class="choice-sub" data-i18n="f_lora_d">Fine-tune a ~20 MB personal MLX adapter overnight on your own Mac from your approved edits — 0 bytes leave your machine.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="repo_context">
+                <span class="choice-body">
+                  <span class="choice-head">
+                    <strong data-i18n="f_repo_t">Local Git Repo &amp; Obsidian Vault Semantic Context</strong>
+                    <span class="vote-pill" data-vote-key="repo_context">0</span>
+                  </span>
+                  <span class="choice-sub" data-i18n="f_repo_d">Zero-screenshot local indexing of your code symbols, notes, and per-recipient tone personas.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="ios_sync">
+                <span class="choice-body">
+                  <span class="choice-head">
+                    <strong data-i18n="f_ios_t">iOS Companion (Mac-as-a-Brain + 100% ZDR Cloud) &amp; E2EE Sync</strong>
+                    <span class="vote-pill" data-vote-key="ios_sync">0</span>
+                  </span>
+                  <span class="choice-sub" data-i18n="f_ios_d">Encrypted bridge to your own Mac's 4B model, optional zero-retention cloud fallback when away, and true E2EE dictionary/history sync.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="voice_agent">
+                <span class="choice-body">
+                  <span class="choice-head">
+                    <strong data-i18n="f_agent_t">Voice-to-Agent / Local MCP &amp; Shortcuts Workflows</strong>
+                    <span class="vote-pill" data-vote-key="voice_agent">0</span>
+                  </span>
+                  <span class="choice-sub" data-i18n="f_agent_d">Speak structured intents to create Linear issues, append Obsidian daily notes, or run local MCP tools.</span>
+                </span>
+              </label>
+            </fieldset>
+
+            <div class="field-group">
+              <label for="pro-email" data-i18n="lbl_email">Email address</label>
+              <input id="pro-email" name="email" type="email" required autocomplete="email" placeholder="you@domain.com">
+            </div>
+
+            <div class="field-group">
+              <label for="pro-note" data-i18n="lbl_note">What workflow would make Velora Pro a no-brainer for you? (Optional)</label>
+              <textarea id="pro-note" name="note" rows="2" maxlength="600" data-i18n-placeholder="ph_pro_note" placeholder="e.g. M3 Pro 36GB, want offline Zoom notes + Linear MCP..."></textarea>
+            </div>
+
+            <div class="sr-only-hp" aria-hidden="true">
+              <label for="pro-hp">Website</label>
+              <input id="pro-hp" name="website" type="text" tabindex="-1" autocomplete="off">
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full" data-i18n="p_submit">Vote &amp; Join Founding Waitlist</button>
+            <p class="form-status" id="pro-status" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+
+        <div class="card pro-card">
+          <div class="section-eyebrow" data-i18n="e_eyebrow">Track 2 · Regulated &amp; Security-First Teams</div>
+          <h2 class="pro-card-h2" data-i18n="e_title">Velora Enterprise Compliance Pilot</h2>
+          <p class="pro-card-desc" data-i18n="e_desc">
+            Built for law firms, healthcare, finance, semiconductor / hardware R&amp;D, and engineering teams whose security policies forbid cloud voice tools.
+          </p>
+
+          <form id="ent-form" class="waitlist-form" novalidate>
+            <fieldset class="choice-list">
+              <legend class="choice-legend" data-i18n="e_legend">Which enterprise capabilities do you need?</legend>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="mdm_deploy" checked>
+                <span class="choice-body">
+                  <strong data-i18n="e_mdm_t">MDM Silent Deployment (.pkg for Jamf / Kandji)</strong>
+                  <span class="choice-sub" data-i18n="e_mdm_d">Managed plist policy locks, zero user setup friction, fleet-wide offline defaults.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="offline_mirror" checked>
+                <span class="choice-body">
+                  <strong data-i18n="e_mirror_t">Offline Private Weight Mirrors (Air-Gapped Ready)</strong>
+                  <span class="choice-sub" data-i18n="e_mirror_d">Self-hosted internal artifact mirror with pinned SHA-256 verification and zero public HuggingFace calls.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="team_glossary">
+                <span class="choice-body">
+                  <strong data-i18n="e_gloss_t">Encrypted Shared Team Glossaries &amp; Snippets</strong>
+                  <span class="choice-sub" data-i18n="e_gloss_d">Centrally distribute internal codenames, legal clauses, medical terms, or chip acronyms.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="compliance_pack">
+                <span class="choice-body">
+                  <strong data-i18n="e_comp_t">Zero-Egress Security &amp; Compliance Audit Dossier</strong>
+                  <span class="choice-sub" data-i18n="e_comp_d">Reproducible binary/entitlement attestation, data-flow whitepaper, and commercial SLA / MSA.</span>
+                </span>
+              </label>
+
+              <label class="choice-item">
+                <input type="checkbox" name="interests" value="domain_finetune">
+                <span class="choice-body">
+                  <strong data-i18n="e_ft_t">Private Domain Model Fine-Tuning (4B / 1.7B MLX)</strong>
+                  <span class="choice-sub" data-i18n="e_ft_d">Custom Apache-2.0 or proprietary weights tuned on your internal domain terminology.</span>
+                </span>
+              </label>
+            </fieldset>
+
+            <div class="field-group">
+              <label for="ent-email" data-i18n="lbl_work_email">Work email</label>
+              <input id="ent-email" name="email" type="email" required autocomplete="email" placeholder="security@company.com">
+            </div>
+
+            <div class="field-group">
+              <label for="ent-size" data-i18n="lbl_team_size">Team size (Mac seats)</label>
+              <select id="ent-size" name="team_size">
+                <option value="2-10">2–10 Macs</option>
+                <option value="11-50" selected>11–50 Macs</option>
+                <option value="51-200">51–200 Macs</option>
+                <option value="200+">200+ Macs</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="ent-note" data-i18n="lbl_ent_note">Industry / compliance requirements (Optional)</label>
+              <textarea id="ent-note" name="note" rows="2" maxlength="600" data-i18n-placeholder="ph_ent_note" placeholder="e.g. Legal / HIPAA / Finance / Air-gapped engineering..."></textarea>
+            </div>
+
+            <div class="sr-only-hp" aria-hidden="true">
+              <label for="ent-hp">Website</label>
+              <input id="ent-hp" name="website" type="text" tabindex="-1" autocomplete="off">
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full" data-i18n="e_submit">Request Enterprise Pilot</button>
+            <p class="form-status" id="ent-status" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+      </div>
+
+      <div class="text-center mt-24">
+        <p class="hero-meta">
+          <span data-i18n="disc_pre">Prefer public roadmap voting? Join the open discussion on</span>
+          <a href="https://github.com/0x5446/velora/discussions">GitHub Discussions →</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <span data-i18n="foot_tagline">Velora 2.0 · Core Apache-2.0 $0 Forever · Apple Silicon macOS 14+</span>
+      <div class="foot-links">
+        <a href="/" data-i18n="foot_home">Home</a>
+        <a href="https://github.com/0x5446/velora">GitHub</a>
+        <a href="https://github.com/0x5446/velora/discussions">Discussions</a>
+        <a href="/blog/speculative-mlx/" data-i18n="nav_blog">Tech Blog</a>
+        <a href="/privacy" data-i18n="nav_privacy">Privacy</a>
+        <a href="/download" data-i18n="foot_releases">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script id="pro-i18n-data" type="application/json">
+  {
+    "en": {
+      "page_title": "Velora Pro, iOS & Enterprise Roadmap — Velora",
+      "nav_demo": "Demo",
+      "nav_privacy": "Privacy",
+      "nav_pro": "Pro & Enterprise",
+      "nav_blog": "Tech Blog",
+      "pro_pill": "Zero Third-Party Trackers · 100% First-Party Waitlist",
+      "pro_h1_a": "Core dictation is $0 forever.",
+      "pro_h1_b": "Help shape Velora Pro & Enterprise.",
+      "pro_sub": "Velora's core macOS dictation, streaming translation, voice commands, and open weights remain Apache-2.0 and free forever. Vote on which optional add-ons we build first — or request an enterprise zero-egress compliance pilot.",
+      "pledge_title": "Unconditional Privacy Pledge (All Tiers):",
+      "pledge_body": "100% Zero Data Retention (ZDR) and zero training on user audio or text across every tier — free or paid, on-device or optional cloud. We never paywall basic privacy, and this page uses zero third-party analytics or cookies.",
+      "p_eyebrow": "Track 1 · Individual Power Users",
+      "p_title": "Velora Pro & iOS Waitlist",
+      "p_desc": "Select the capabilities you would actually pay for (target: $49–$69 one-time Pro or $4.99/mo iOS + E2EE Sync). Founding members get early-bird pricing.",
+      "p_legend": "Vote for your top priorities (select 1+):",
+      "f_meeting_t": "100% Local Bot-Free Meeting Notes & Batch Transcription",
+      "f_meeting_d": "Offline meeting capture + speaker diarization + action items & audio/video file transcription. No meeting bot joining your calls.",
+      "f_lora_t": "Overnight On-Device Personal LoRA Style Brain",
+      "f_lora_d": "Fine-tune a ~20 MB personal MLX adapter overnight on your own Mac from your approved edits — 0 bytes leave your machine.",
+      "f_repo_t": "Local Git Repo & Obsidian Vault Semantic Context",
+      "f_repo_d": "Zero-screenshot local indexing of your code symbols, notes, and per-recipient tone personas.",
+      "f_ios_t": "iOS Companion (Mac-as-a-Brain + 100% ZDR Cloud) & E2EE Sync",
+      "f_ios_d": "Encrypted bridge to your own Mac's 4B model, optional zero-retention cloud fallback when away, and true E2EE dictionary/history sync.",
+      "f_agent_t": "Voice-to-Agent / Local MCP & Shortcuts Workflows",
+      "f_agent_d": "Speak structured intents to create Linear issues, append Obsidian daily notes, or run local MCP tools.",
+      "lbl_email": "Email address",
+      "lbl_note": "What workflow would make Velora Pro a no-brainer for you? (Optional)",
+      "ph_pro_note": "e.g. M3 Pro 36GB, want offline Zoom notes + Linear MCP...",
+      "p_submit": "Vote & Join Founding Waitlist",
+      "e_eyebrow": "Track 2 · Regulated & Security-First Teams",
+      "e_title": "Velora Enterprise Compliance Pilot",
+      "e_desc": "Built for law firms, healthcare, finance, semiconductor / hardware R&D, and engineering teams whose security policies forbid cloud voice tools.",
+      "e_legend": "Which enterprise capabilities do you need?",
+      "e_mdm_t": "MDM Silent Deployment (.pkg for Jamf / Kandji)",
+      "e_mdm_d": "Managed plist policy locks, zero user setup friction, fleet-wide offline defaults.",
+      "e_mirror_t": "Offline Private Weight Mirrors (Air-Gapped Ready)",
+      "e_mirror_d": "Self-hosted internal artifact mirror with pinned SHA-256 verification and zero public HuggingFace calls.",
+      "e_gloss_t": "Encrypted Shared Team Glossaries & Snippets",
+      "e_gloss_d": "Centrally distribute internal codenames, legal clauses, medical terms, or chip acronyms.",
+      "e_comp_t": "Zero-Egress Security & Compliance Audit Dossier",
+      "e_comp_d": "Reproducible binary/entitlement attestation, data-flow whitepaper, and commercial SLA / MSA.",
+      "e_ft_t": "Private Domain Model Fine-Tuning (4B / 1.7B MLX)",
+      "e_ft_d": "Custom Apache-2.0 or proprietary weights tuned on your internal domain terminology.",
+      "lbl_work_email": "Work email",
+      "lbl_team_size": "Team size (Mac seats)",
+      "lbl_ent_note": "Industry / compliance requirements (Optional)",
+      "ph_ent_note": "e.g. Legal / HIPAA / Finance / Air-gapped engineering...",
+      "e_submit": "Request Enterprise Pilot",
+      "disc_pre": "Prefer public roadmap voting? Join the open discussion on",
+      "foot_tagline": "Velora 2.0 · Core Apache-2.0 $0 Forever · Apple Silicon macOS 14+",
+      "foot_home": "Home",
+      "foot_releases": "Releases",
+      "msg_submitting": "Submitting…",
+      "msg_saved": "Vote recorded — you're on the Founding Waitlist! Thank you.",
+      "msg_updated": "Your waitlist preferences have been updated — thank you!",
+      "msg_ent_saved": "Enterprise pilot request received — we'll follow up directly.",
+      "msg_invalid_email": "Please enter a valid email address.",
+      "msg_select_interest": "Please select at least one feature you'd vote for.",
+      "msg_rate_limited": "Too many requests from this network — please try again in a few minutes.",
+      "msg_network_err": "Could not reach waitlist endpoint. Please try again or vote on GitHub Discussions."
+    },
+    "zh": {
+      "page_title": "Velora Pro、iOS 与企业合规版路线图 — Velora",
+      "nav_demo": "交互演示",
+      "nav_privacy": "可审计隐私",
+      "nav_pro": "Pro 与企业版",
+      "nav_blog": "技术博客",
+      "pro_pill": "零第三方追踪 · 100% 自建第一方需求投票",
+      "pro_h1_a": "核心听写永久免费。",
+      "pro_h1_b": "一起决定 Velora Pro 与企业版的下一站。",
+      "pro_sub": "Velora 的 Mac 核心听写、双步流式翻译、语音指令与开源权重永久 Apache-2.0 免费。欢迎为你愿意买单的可选增值能力投票，或预约企业零外连合规试点。",
+      "pledge_title": "全线无条件隐私底线（所有版本适用）：",
+      "pledge_body": "无论免费还是付费、纯本地还是未来可选云端，全线死守 100% 零数据留存（ZDR）且绝不拿任何用户音频或文本训练模型。隐私永不分级售卖；本页面亦零第三方统计、零 Cookie。",
+      "p_eyebrow": "通道 1 · 个人重度与效率用户",
+      "p_title": "Velora Pro & iOS 早鸟投票名单",
+      "p_desc": "勾选你真正愿意付费购买的能力（目标定价：Pro 买断 $49–$69，或 iOS + E2EE 同步 $4.99/月）。早鸟名单享有创始会员优惠。",
+      "p_legend": "为你最需要的功能投票（至少勾选 1 项）：",
+      "f_meeting_t": "100% 本地无 Bot 会议纪要 + 批量音视频转写",
+      "f_meeting_d": "纯离线系统音频会议记录、说话人分离、行动项总结与播客/音视频批量转写，绝无机器人闯入会议。",
+      "f_lora_t": "夜间插电本地静默 Personal LoRA 个人风格大脑",
+      "f_lora_d": "基于你勾选确认的历史修改，在自己的 Mac 上本地微调 ~20 MB 专属 MLX 风格适配器——0 字节离机。",
+      "f_repo_t": "本地 Git 代码库与 Obsidian 知识库语义上下文",
+      "f_repo_d": "零截屏纯本地索引代码符号、个人笔记，并支持按收件人/频道自动切换语气人设。",
+      "f_ios_t": "iOS 配套端（连自家 Mac 算力 + 100% ZDR 云）与真 E2EE 同步",
+      "f_ios_d": "端到端加密桥接自家 Mac 的 4B 模型与个人 LoRA，出门合盖可选零留存云加速，以及跨端 E2EE 词典/历史同步。",
+      "f_agent_t": "Voice-to-Agent / 本地 MCP 与快捷指令工作流",
+      "f_agent_d": "一句话直接触发本地工作流：建 Linear Issue、写入 Obsidian 日记或调用本地 MCP 工具。",
+      "lbl_email": "接收早鸟通知的邮箱",
+      "lbl_note": "什么工作流会让你毫不犹豫为 Velora Pro 买单？（选填）",
+      "ph_pro_note": "例如：M3 Pro 36GB，想离线录飞书/Zoom 会议纪要 + Linear MCP…",
+      "p_submit": "投票并加入创始早鸟名单",
+      "e_eyebrow": "通道 2 · 高合规与安全敏感团队",
+      "e_title": "Velora 企业合规版试点申请",
+      "e_desc": "专为律所、医疗、金融量化、芯片/硬科技研发与安全合规严苛的工程团队打造，彻底替代禁止入网的云端语音输入法。",
+      "e_legend": "你的团队需要哪些企业级能力？",
+      "e_mdm_t": "MDM 静默内网分发包（适配 Jamf / Kandji）",
+      "e_mdm_d": "托管 plist 策略锁定全员离线默认，零人工配置成本。",
+      "e_mirror_t": "离线私有模型权重镜像（支持完全断网环境）",
+      "e_mirror_d": "内网自托管权重仓库 + 固定 SHA-256 校验，无需访问公网 HuggingFace。",
+      "e_gloss_t": "团队加密共享术语库与快捷短语",
+      "e_gloss_d": "统一分发内部项目代号、法律条款、医疗名词或芯片术语。",
+      "e_comp_t": "零外连安全与合规审计包",
+      "e_comp_d": "可复现二进制/权限自证文档、数据流白皮书与商业 SLA / MSA。",
+      "e_ft_t": "私有行业领域模型微调（4B / 1.7B MLX）",
+      "e_ft_d": "基于贵司内部领域术语定制专属本地润色权重。",
+      "lbl_work_email": "工作邮箱",
+      "lbl_team_size": "团队规模（Mac 席位数）",
+      "lbl_ent_note": "所在行业或合规要求说明（选填）",
+      "ph_ent_note": "例如：律所 / 金融量化 / 芯片研发 / 内网隔离部署…",
+      "e_submit": "申请企业合规试点",
+      "disc_pre": "更喜欢公开讨论与投票？欢迎前往",
+      "foot_tagline": "Velora 2.0 · 核心版 Apache-2.0 永久免费 · Apple Silicon macOS 14+",
+      "foot_home": "首页",
+      "foot_releases": "发行版",
+      "msg_submitting": "提交中…",
+      "msg_saved": "投票已记录，你已加入创始早鸟名单！感谢支持。",
+      "msg_updated": "你的投票偏好已更新，感谢反馈！",
+      "msg_ent_saved": "已收到企业试点申请，我们将尽快与你直接联系。",
+      "msg_invalid_email": "请输入有效的邮箱地址。",
+      "msg_select_interest": "请至少勾选 1 项你最期待的功能。",
+      "msg_rate_limited": "提交过于频繁，请几分钟后再试。",
+      "msg_network_err": "无法连接提交接口，请稍后重试或前往 GitHub Discussions 投票。"
+    }
+  }
+  </script>
+  <script src="/assets/pro.js" defer></script>
+</body>
+</html>

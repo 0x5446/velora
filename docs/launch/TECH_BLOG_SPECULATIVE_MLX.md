@@ -123,7 +123,7 @@ codesign -d --entitlements :- /Applications/Velora.app
 lsof -i -a -p "$(pgrep -x Velora)"
 ```
 
-Expected entitlements plist from the shipped Hardened Runtime bundle (`Apps/VeloraMac/VeloraMacApp.entitlements`):
+Expected entitlements plist verified on the signed & dual-notarized `v2.0.0` bundle (`Apps/VeloraMac/VeloraMacApp.entitlements`):
 
 ```xml
 <dict>
@@ -132,18 +132,17 @@ Expected entitlements plist from the shipped Hardened Runtime bundle (`Apps/Velo
 </dict>
 ```
 
-*(Note: verify exact output on the final notarized `v2.0.0` bundle before publishing!)*
-
 - **Zero Screen Recording entitlement**: Context hotwords come solely from macOS Accessibility APIs (`kAXFocusedWindowAttribute` + local caret neighborhood), never screenshots.
 - **Zero silent background network pings**: Software update checks (`appcast.xml`) are **100% manual-only** — Velora never phones home on launch or in the background.
 - **Password fields & password managers always skipped**: `IsSecureEventInputEnabled()`, `kAXSecureTextFieldSubrole`, and 1Password / Keychain / Bitwarden / KeePassXC are automatically excluded from context capture and local learning.
 
 ---
 
-## Try Velora 2.0 (Free, Apache-2.0)
+## Try Velora 2.0 (Core macOS App & Open Weights: Apache-2.0, $0 Forever)
 
 - **GitHub (Code, Docs & Reproducible Eval)**: [https://github.com/0x5446/velora](https://github.com/0x5446/velora)
 - **Website**: [https://velora.novabox.ai](https://velora.novabox.ai)
+- **Pro & Enterprise Roadmap**: [https://velora.novabox.ai/pro/](https://velora.novabox.ai/pro/)
 - **Install via Homebrew (works Day 1)**:
   ```bash
   brew install --cask 0x5446/velora/velora

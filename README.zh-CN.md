@@ -7,7 +7,7 @@
 **按下 `Fn`，自然开口。~0.3 秒，清晰成段的文字直接落在光标处——100% 离线。**
 
 原生 Swift 6 + Apple Silicon MLX 端侧语音输入法、双步流式翻译与语音指令。<br/>
-**零云端 · 零屏幕录制权限 · 开源代码与开源模型权重（`Apache-2.0`）· 永久免费。**
+**零云端 · 零屏幕录制权限 · Mac 核心听写应用与开源权重（`Apache-2.0`）永久免费。**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-0A84FF?style=flat-square)](#环境要求)
 [![Swift](https://img.shields.io/badge/Swift-6%20%2B%20MLX-F05138?style=flat-square)](Velora/Package.swift)
@@ -15,7 +15,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-8B5CF6?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/官网-velora.novabox.ai-111827?style=flat-square)](https://velora.novabox.ai)
 
-[官方网站](https://velora.novabox.ai) · [技术深度解析](docs/launch/TECH_BLOG_SPECULATIVE_MLX.md) · [English](README.md) · [简体中文](README.zh-CN.md)
+[官方网站](https://velora.novabox.ai) · [技术深度解析](docs/launch/TECH_BLOG_SPECULATIVE_MLX.md) · [Pro 与企业版路线图](https://velora.novabox.ai/pro/) · [English](README.md) · [简体中文](README.zh-CN.md)
 
 </div>
 
@@ -92,7 +92,7 @@ lsof -i -a -p "$(pgrep -x Velora)"
 
 | 维度 | **Velora 2.0** | Wispr Flow / Typeless | Superwhisper | VoiceInk / Handy |
 |---|---|---|---|---|
-| **价格与开源** | **永久免费（Apache-2.0）** | $12–15 / 月 | 免费 / $8.49 / 月 | 买断 / 开源免费 |
+| **价格与开源** | **核心版永久免费（Apache-2.0）** | $12–15 / 月 | 免费 / $8.49 / 月 | 买断 / 开源免费 |
 | **100% 离线全链路** | **是（ASR + 润色 + 翻译）** | 否（云端 API） | 可选本地 | 本地识别为主（润色多依赖外置 LLM） |
 | **屏幕录制权限** | **绝不索要** | 常索要 | 可选 | 不索要 / 可选 |
 | **松键到润色上屏延迟** | **~0.3–0.45 秒（投机 MLX）** | ~0.4–1.0 秒（网络） | 本地 LLM ~1.5–4.0 秒 | 接 Ollama ~1.5–4.0 秒 |
@@ -209,6 +209,20 @@ site/                    官方网站源码（https://velora.novabox.ai）——
 docs/                    架构文档、模型策略、评测体系与全球发布资料包（docs/launch/）
 scripts/                 打包公证脚本、双语/官网自动化测试与 v7.2 微调训练管线
 ```
+
+## Open-Core 长期可持续承诺与路线图
+
+**核心开源承诺：** Velora 的 Mac 核心听写、双步流式翻译、语音指令、本地热词自学习与 `Velora-Polish` 开源权重将**永久保持 Apache-2.0 协议并免费使用**——零账号、零遥测、绝不向核心听写功能加付费墙。
+
+为了在不牺牲纯本地隐私底线的前提下支撑长期独立研发（**无论免费版还是未来可选增值服务，全线死守 100% 零数据留存 ZDR、绝不拿任何用户数据训练模型，隐私永不分级售卖**），我们规划了三层可选商业增值：
+
+- **Velora Pro** *（可选）* — 100% 本地无 Bot 会议纪要与批量音视频转写、夜间插电本地静默 Personal LoRA 个人风格微调、本地 Git 代码库 / Obsidian 知识库语义上下文注入，以及 Voice-to-Agent / MCP 自动化工作流。
+- **Velora Enterprise** *（可选）* — 面向金融、律所、医疗与研发团队的 MDM 内网分发包（Jamf / Kandji）、离线模型私有镜像、团队加密共享术语库、零外连合规审计包与行业词库私有微调。
+- **Velora iOS + 真 E2EE 跨端同步** *（规划中）* — iPhone 配套端支持加密桥接自家 Mac 算力（`Mac-as-a-Brain`）、外出合盖时可选 100% ZDR 零训练云端加速，以及真端到端加密的跨设备词典/历史同步。
+
+欢迎为优先开发的功能投票，或咨询企业合规试点（零第三方追踪）：**[velora.novabox.ai/pro](https://velora.novabox.ai/pro/)** · **[GitHub Discussions](https://github.com/0x5446/velora/discussions)**。
+
+---
 
 ## 参与贡献与开源协议
 

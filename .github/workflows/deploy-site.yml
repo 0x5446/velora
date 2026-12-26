@@ -32,15 +32,22 @@ jobs:
           node-version: "24"
 
       - name: Check JS syntax
-        run: node --check site/public/assets/site.js
+        run: |
+          node --check site/public/assets/site.js
+          node --check site/public/assets/pro.js
+          node --check site/worker.js
 
-      - name: Deploy static assets to velora.novabox.ai
+      - name: Deploy Worker & static assets to velora.novabox.ai
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WAITLIST_ADMIN_TOKEN: ${{ secrets.WAITLIST_ADMIN_TOKEN }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets not configured; skipping live deploy."
             exit 0
           fi
           npx -y wrangler@4.80.0 deploy --config site/wrangler.jsonc
+          if [ -n "$WAITLIST_ADMIN_TOKEN" ]; then
+            printf '%s' "$WAITLIST_ADMIN_TOKEN" | npx -y wrangler@4.80.0 secret put WAITLIST_ADMIN_TOKEN --config site/wrangler.jsonc
+          fi
