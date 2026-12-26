@@ -5,10 +5,8 @@ import Foundation
 ///
 /// Priority order:
 /// 1. `VELORA_MODELS_DIR` (explicit models directory override)
-/// 2. `VELORA_SENSEVOICE_ROOT/Models` (legacy workspace root override)
+/// 2. `VELORA_SENSEVOICE_ROOT/Models` (legacy explicit workspace root override)
 /// 3. `~/Library/Application Support/Velora/Models` (canonical consumer install dir)
-/// 4. `<cwd>/Models` (developer checkout convenience)
-/// 5. `~/workspace/velora/Models` (legacy developer fallback)
 public enum VeloraModelPaths {
     public static let modelsDirEnvKey = "VELORA_MODELS_DIR"
     public static let legacyRootEnvKey = "VELORA_SENSEVOICE_ROOT"
@@ -50,26 +48,16 @@ public enum VeloraModelPaths {
     }
 
     /// Full ordered list of `Models/` directories searched for installed model assets.
+    /// Never probes arbitrary developer workspace folders or working directories by default.
     public static func modelSearchDirectories(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        home: String = NSHomeDirectory(),
-        currentDirectory: String = FileManager.default.currentDirectoryPath
+        home: String = NSHomeDirectory()
     ) -> [URL] {
         var dirs: [URL] = []
         if let explicit = explicitModelDirectories(environment: environment) {
             dirs.append(contentsOf: explicit)
         }
         dirs.append(applicationSupportModelsDirectory(home: home))
-        if !currentDirectory.isEmpty {
-            dirs.append(
-                URL(fileURLWithPath: currentDirectory, isDirectory: true)
-                    .appendingPathComponent("Models", isDirectory: true)
-            )
-        }
-        dirs.append(
-            URL(fileURLWithPath: home, isDirectory: true)
-                .appendingPathComponent("workspace/velora/Models", isDirectory: true)
-        )
         return deduplicated(dirs)
     }
 
@@ -77,13 +65,11 @@ public enum VeloraModelPaths {
     public static func candidateSubdirectories(
         names: [String],
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        home: String = NSHomeDirectory(),
-        currentDirectory: String = FileManager.default.currentDirectoryPath
+        home: String = NSHomeDirectory()
     ) -> [URL] {
         let roots = modelSearchDirectories(
             environment: environment,
-            home: home,
-            currentDirectory: currentDirectory
+            home: home
         )
         var candidates: [URL] = []
         for root in roots {

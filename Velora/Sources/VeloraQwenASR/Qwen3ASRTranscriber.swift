@@ -38,8 +38,7 @@ public actor Qwen3ASRTranscriber {
         /// Resolves the local Qwen3-ASR MLX model directory from:
         /// 1. `VELORA_QWEN_ASR_MODEL_DIR`
         /// 2. `VeloraModelPaths.modelSearchDirectories` (`VELORA_MODELS_DIR`,
-        ///    `VELORA_SENSEVOICE_ROOT/Models`, `~/Library/Application Support/Velora/Models`,
-        ///    cwd, or `~/workspace/velora/Models`)
+        ///    `VELORA_SENSEVOICE_ROOT/Models`, or `~/Library/Application Support/Velora/Models`)
         ///    (prefers 1.7B-4bit on >=24 GB Macs for 0.7% zh-en CER; 0.6B-8bit on <=16 GB)
         /// 3. Local Hugging Face cache snapshots
         public static func resolvedDefault(

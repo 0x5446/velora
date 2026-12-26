@@ -58,23 +58,21 @@ public actor SenseVoiceASREngine: ASREngine {
             return hr.path
         }
 
-        /// Resolves the repo-relative resident setup (venv + model + sidecar).
-        /// Returns nil when the sidecar assets are not present, so the caller
-        /// can fall back to whisper.cpp instead of failing.
+        /// Resolves an explicitly configured legacy sidecar setup (`VELORA_SENSEVOICE_ROOT`).
+        /// Returns nil unless `VELORA_SENSEVOICE_ROOT` is set and the sidecar assets exist.
         public static func resolvedDefault(
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> Configuration? {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            let scriptRoots = [
-                environment["VELORA_SENSEVOICE_ROOT"],
-                "\(FileManager.default.currentDirectoryPath)",
-                "\(home)/workspace/velora",
-            ].compactMap { $0 }
-            guard let script = scriptRoots
-                .map({ "\($0)/scripts/sensevoice_sidecar.py" })
-                .first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            guard let explicitRoot = environment[VeloraModelPaths.legacyRootEnvKey]?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !explicitRoot.isEmpty else {
                 return nil
             }
+            let script = "\(explicitRoot)/scripts/sensevoice_sidecar.py"
+            guard FileManager.default.fileExists(atPath: script) else {
+                return nil
+            }
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
 
             for modelDir in VeloraModelPaths.modelSearchDirectories(environment: environment, home: home) {
                 let svDir = modelDir.appendingPathComponent("sensevoice", isDirectory: true).path

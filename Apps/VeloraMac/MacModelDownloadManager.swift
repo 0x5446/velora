@@ -28,7 +28,7 @@ enum MacModelInstallState: Equatable {
     case notInstalled
     /// Installed inside the app-managed `~/Library/Application Support/Velora/Models/`.
     case installedManaged(sizeBytes: Int64)
-    /// Detected in a custom/developer directory (`VELORA_MODELS_DIR` or `~/workspace/velora/Models`).
+    /// Detected in a custom environment-configured directory (`VELORA_MODELS_DIR`).
     case installedExternal(path: String)
     case queued
     case downloading(fraction: Double, bytesCompleted: Int64, bytesTotal: Int64, fileLabel: String)

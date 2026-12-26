@@ -500,18 +500,15 @@ public extension Array where Element == WhisperModelCandidate {
         for mode: WhisperModelMode,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [WhisperModelCandidate] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        // Launch-independent resolution: env override first, then well-known
-        // locations. currentDirectoryPath is "/" when launched from Finder,
-        // so it must never be the only root.
+        // Search explicit env overrides first, then canonical Application Support storage.
         var roots: [String] = []
         if let custom = environment["VELORA_MODEL_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !custom.isEmpty {
             roots.append(custom)
         }
-        roots.append("\(FileManager.default.currentDirectoryPath)/Models/whisper.cpp")
-        roots.append("\(home)/workspace/velora/Models/whisper.cpp")
-        roots.append("\(home)/Documents/workspace/velora/Models/whisper.cpp")
+        if let explicitDirs = VeloraModelPaths.explicitModelDirectories(environment: environment) {
+            roots.append(contentsOf: explicitDirs.map { $0.appendingPathComponent("whisper.cpp").path })
+        }
         if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             roots.append(appSupport.appendingPathComponent("Velora/Models/whisper.cpp").path)
         }

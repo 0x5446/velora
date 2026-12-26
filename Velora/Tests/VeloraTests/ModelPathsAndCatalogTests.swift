@@ -2,20 +2,16 @@ import Foundation
 import Testing
 @testable import Velora
 
-@Test("VeloraModelPaths prioritizes explicit env overrides then Application Support then workspace")
+@Test("VeloraModelPaths prioritizes explicit env overrides then Application Support only")
 func modelPathsPriorityOrder() {
     let fakeHome = "/tmp/velora-home-\(UUID().uuidString)"
-    let fakeCwd = "/tmp/velora-cwd-\(UUID().uuidString)"
 
     let defaultDirs = VeloraModelPaths.modelSearchDirectories(
         environment: [:],
-        home: fakeHome,
-        currentDirectory: fakeCwd
+        home: fakeHome
     )
-    #expect(defaultDirs.count == 3)
+    #expect(defaultDirs.count == 1)
     #expect(defaultDirs[0].path == "\(fakeHome)/Library/Application Support/Velora/Models")
-    #expect(defaultDirs[1].path == "\(fakeCwd)/Models")
-    #expect(defaultDirs[2].path == "\(fakeHome)/workspace/velora/Models")
     #expect(VeloraModelPaths.explicitModelDirectories(environment: [:]) == nil)
 
     let overrideDirs = VeloraModelPaths.modelSearchDirectories(
@@ -23,9 +19,9 @@ func modelPathsPriorityOrder() {
             VeloraModelPaths.modelsDirEnvKey: "/custom/models",
             VeloraModelPaths.legacyRootEnvKey: "/legacy/root",
         ],
-        home: fakeHome,
-        currentDirectory: fakeCwd
+        home: fakeHome
     )
+    #expect(overrideDirs.count == 3)
     #expect(overrideDirs[0].path == "/custom/models")
     #expect(overrideDirs[1].path == "/legacy/root/Models")
     #expect(overrideDirs[2].path == "\(fakeHome)/Library/Application Support/Velora/Models")
