@@ -2195,6 +2195,40 @@
         }
       }
     },
+    "models.action_use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换使用"
+          }
+        }
+      }
+    },
+    "models.advanced_toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced: Manage individual models"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级：单独管理各个模型"
+          }
+        }
+      }
+    },
     "models.all_ready": {
       "extractionState": "manual",
       "localizations": {
@@ -2208,6 +2242,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "推荐模型已全部就绪"
+          }
+        }
+      }
+    },
+    "models.badge_active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前使用"
           }
         }
       }
@@ -2280,6 +2331,23 @@
         }
       }
     },
+    "models.download_tier_cta": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download %@ (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键下载%@（%@）"
+          }
+        }
+      }
+    },
     "models.hardware_banner": {
       "extractionState": "manual",
       "localizations": {
@@ -2348,19 +2416,36 @@
         }
       }
     },
+    "models.parallel_downloading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading in parallel (%lld/%lld ready)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在并行高速下载（已完成 %lld/%lld）…"
+          }
+        }
+      }
+    },
     "models.polish17b.subtitle": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~1.3 GB · ~0.3s speculative local polishing. Ideal for 8 GB & 16 GB Apple Silicon Macs."
+            "value": "1.35 GB · ~0.3s speculative local polishing. Ideal for 8 GB & 16 GB Apple Silicon Macs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "约 1.3 GB · ~0.3 秒本地投机润色，专为 8 GB / 16 GB Apple Silicon Mac 优化。"
+            "value": "1.35 GB · ~0.3 秒本地投机润色，专为 8 GB / 16 GB Apple Silicon Mac 优化。"
           }
         }
       }
@@ -2388,13 +2473,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~3.0 GB · Highest accuracy for paragraphing, lists, translation & commands. Best on 24 GB+ Macs."
+            "value": "3.1 GB · Highest accuracy for paragraphing, lists, translation & commands. Best on 24 GB+ Macs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "约 3.0 GB · 纠错、分段排版、翻译与指令准确率最高，适合 24 GB 及以上内存 Mac。"
+            "value": "3.1 GB · 纠错、分段排版、翻译与指令准确率最高，适合 24 GB 及以上内存 Mac。"
           }
         }
       }
@@ -2416,19 +2501,87 @@
         }
       }
     },
+    "models.preset.fast_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Best for 8–16 GB Macs · ~0.3s speculative polish with minimal memory footprint."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适合 8–16 GB 内存 Mac · ~0.3 秒本地润色，极低显存占用。"
+          }
+        }
+      }
+    },
+    "models.preset.fast_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast & Light"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻量极速版"
+          }
+        }
+      }
+    },
+    "models.preset.flagship_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended for 24 GB+ Macs · Highest accuracy for ZH-EN code-switching, lists & translation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐 24 GB+ 内存 Mac · 中英混说、长段排版、列表与翻译准确度最高。"
+          }
+        }
+      }
+    },
+    "models.preset.flagship_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flagship Quality"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旗舰高精版"
+          }
+        }
+      }
+    },
     "models.qwen06b.subtitle": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~860 MB · Strong English & multilingual accuracy with pause-chunked streaming on 16 GB Macs."
+            "value": "860 MB · Strong English & multilingual accuracy with pause-chunked streaming on 16 GB Macs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "约 860 MB · 16 GB 机型优选的高精度英文与多语停顿分句引擎。"
+            "value": "860 MB · 16 GB 机型优选的高精度英文与多语停顿分句引擎。"
           }
         }
       }
@@ -2456,13 +2609,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~1.4 GB · Flagship multilingual & code-switching recognition accuracy on 24 GB+ Macs."
+            "value": "1.45 GB · Flagship multilingual & code-switching recognition accuracy on 24 GB+ Macs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "约 1.4 GB · 24 GB+ 机型旗舰多语与中英混说高精度识别引擎。"
+            "value": "1.45 GB · 24 GB+ 机型旗舰多语与中英混说高精度识别引擎。"
           }
         }
       }
@@ -2484,6 +2637,23 @@
         }
       }
     },
+    "models.ram_badge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld GB RAM"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机 %lld GB 内存"
+          }
+        }
+      }
+    },
     "models.refresh_help": {
       "extractionState": "manual",
       "localizations": {
@@ -2497,6 +2667,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新扫描已安装模型"
+          }
+        }
+      }
+    },
+    "models.reveal_finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal models folder in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中打开模型目录"
+          }
+        }
+      }
+    },
+    "models.section.asr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Recognition (ASR)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音识别引擎（ASR）"
+          }
+        }
+      }
+    },
+    "models.section.asr_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep X-ASR for 0ms cold wake when GPU unloads"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留 X-ASR 可在空闲释放显存后 0ms 冷唤醒"
+          }
+        }
+      }
+    },
+    "models.section.polisher": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Polishing Brain (Pick 1)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "润色大脑（二选一）"
+          }
+        }
+      }
+    },
+    "models.section.polisher_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only one polishing model is needed at a time"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同时只需保留一个润色模型"
           }
         }
       }
@@ -2603,19 +2858,36 @@
         }
       }
     },
+    "models.tier_ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All models in this tier are installed and ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该方案模型已全部安装就绪"
+          }
+        }
+      }
+    },
     "models.xasr.subtitle": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "~134 MB ultra-light streaming recognizer (~30s download). Supports live captions & hotwords."
+            "value": "170 MB · Fast start & 0ms CPU cold-wake when GPU weights unload. Mirrors via HF-Mirror."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "约 134 MB 超轻流式识别引擎，下载最快，支持实时字幕与热词偏置。"
+            "value": "170 MB · 极速上手与空闲释放 GPU 后的 0ms 冷唤醒兜底，支持 HF-Mirror 高速下载。"
           }
         }
       }
@@ -2626,13 +2898,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "X-ASR Streaming (Fast Start)"
+            "value": "X-ASR Streaming (Instant Wake · CPU)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "X-ASR 流式语音识别（极速起步）"
+            "value": "X-ASR 流式识别（极速冷启 · CPU）"
           }
         }
       }
@@ -2745,13 +3017,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download On-Device Models"
+            "value": "Choose Your Local Model Tier"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载本机离线模型"
+            "value": "选择本地离线模型方案"
           }
         }
       }
@@ -2762,13 +3034,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start with fast streaming X-ASR (~134 MB) to speak within seconds, while your local polishing weights finish downloading."
+            "value": "Pick one tier matched to your Mac's memory. Models download in parallel with SHA-256 verification and HF-Mirror China acceleration."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "推荐一键下载：先装 134 MB 流式识别快速起跑，再自动下载适配本机内存的离线润色模型。"
+            "value": "按本机内存二选一即可，多模型多线程并行高速下载，全量 SHA-256 校验并支持国内 HF-Mirror 加速。"
           }
         }
       }

@@ -151,6 +151,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
     private var isReloading = false
     private var isLoadingQwen = false
+    private var qwenPrewarmed = false
+    private var qwenLoadGeneration: Int = 0
     private var isWeightsUnloadedForIdle = false
     private var activeSessionCount = 0
     private var lastMLXActivityAt: Date = Date()
@@ -231,12 +233,19 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     static var assetsAvailable: Bool {
-        XASRRecognizer.Configuration.resolvedDefault() != nil
+        let hasASR = XASRRecognizer.Configuration.resolvedDefault() != nil
+            || Qwen3ASRTranscriber.Configuration.resolvedDefault() != nil
+        return hasASR
             && SpeculativePolishAssets.resolvedModelDirectory(profile: MacSpeculativePolishSettings.modelProfile) != nil
     }
 
     static var qwenASRAssetsAvailable: Bool {
         Qwen3ASRTranscriber.Configuration.resolvedDefault() != nil
+    }
+
+    private var shouldUseQwenASR: Bool {
+        MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR
+            || XASRRecognizer.Configuration.resolvedDefault() == nil
     }
 
     func prewarm() {
@@ -246,6 +255,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         if alreadyLoaded || loadTask != nil {
             lock.unlock()
             if alreadyLoaded {
+                ensureRecognizerLoadedIfPresent()
                 prewarmQwenASRIfNeeded()
             }
             return
@@ -279,27 +289,73 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Loads or releases Qwen3-ASR live when the user switches the 3-way ASR architecture mode.
+    /// Loads or releases Qwen3-ASR / X-ASR live when the user switches the ASR architecture mode
+    /// or installs/deletes an ASR model bundle.
     func reloadASRArchitectureMode() {
         let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        let resolvedQwenDir = Qwen3ASRTranscriber.Configuration.resolvedDefault()?
+            .modelDirectory
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
         if mode != .abCompare {
             lock.withLock {
                 abPolisherA = nil
                 abPolisherB = nil
             }
         }
-        if mode.needsQwenASR {
+        ensureRecognizerLoadedIfPresent()
+        if shouldUseQwenASR {
+            let needsReset = lock.withLock { () -> Bool in
+                guard let currentQwen = qwenASR else { return false }
+                let currentDir = currentQwen.configuration.modelDirectory
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+                if resolvedQwenDir == nil || currentDir != resolvedQwenDir {
+                    qwenLoadGeneration &+= 1
+                    qwenLoadTask?.cancel()
+                    qwenLoadTask = nil
+                    qwenASR = nil
+                    qwenPrewarmed = false
+                    isLoadingQwen = false
+                    return true
+                }
+                return false
+            }
+            if needsReset {
+                MLXDraftPolisher.clearGPUCache()
+            }
             prewarmQwenASRIfNeeded()
         } else {
             lock.withLock {
+                qwenLoadGeneration &+= 1
                 qwenLoadTask?.cancel()
                 qwenLoadTask = nil
                 qwenASR = nil
+                qwenPrewarmed = false
                 isLoadingQwen = false
             }
             MLXDraftPolisher.clearGPUCache()
         }
         postDidChange()
+    }
+
+    private func ensureRecognizerLoadedIfPresent() {
+        guard let asrConfig = XASRRecognizer.Configuration.resolvedDefault() else {
+            lock.withLock { recognizer = nil }
+            return
+        }
+        let needsLoad = lock.withLock { recognizer == nil }
+        guard needsLoad else { return }
+        Task.detached(priority: .utility) { [self] in
+            if let loaded = try? XASRRecognizer(configuration: asrConfig) {
+                lock.withLock {
+                    if self.recognizer == nil, XASRRecognizer.Configuration.resolvedDefault() != nil {
+                        self.recognizer = loaded
+                    }
+                }
+                postDidChange()
+            }
+        }
     }
 
     private func startLoadLocked(profile targetProfile: SpeculativePolishProfile, clearCacheFirst: Bool = false) {
@@ -311,9 +367,8 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 if clearCacheFirst {
                     MLXDraftPolisher.clearGPUCache()
                 }
-                guard let asrConfiguration = XASRRecognizer.Configuration.resolvedDefault(),
-                      let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(profile: targetProfile) else {
-                    await MacLearningDebugLog.log("speculative: models missing for profile=\(targetProfile.rawValue), legacy path stays active")
+                guard let polishConfiguration = MLXDraftPolisher.Configuration.resolvedDefault(profile: targetProfile) else {
+                    await MacLearningDebugLog.log("speculative: polisher missing for profile=\(targetProfile.rawValue), legacy path stays active")
                     lock.withLock {
                         loadTask = nil
                         isReloading = false
@@ -321,11 +376,24 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                     postDidChange()
                     return
                 }
-                let loadedRecognizer: XASRRecognizer
+                let hasQwenASRAssets = Qwen3ASRTranscriber.Configuration.resolvedDefault() != nil
+                let asrConfiguration = XASRRecognizer.Configuration.resolvedDefault()
+                guard asrConfiguration != nil || hasQwenASRAssets else {
+                    await MacLearningDebugLog.log("speculative: no ASR model installed for profile=\(targetProfile.rawValue)")
+                    lock.withLock {
+                        loadTask = nil
+                        isReloading = false
+                    }
+                    postDidChange()
+                    return
+                }
+                let loadedRecognizer: XASRRecognizer?
                 if let existingRecognizer {
                     loadedRecognizer = existingRecognizer
-                } else {
+                } else if let asrConfiguration {
                     loadedRecognizer = try XASRRecognizer(configuration: asrConfiguration)
+                } else {
+                    loadedRecognizer = nil
                 }
                 try Task.checkCancellation()
                 let nextPolisher = MLXDraftPolisher(configuration: polishConfiguration)
@@ -369,54 +437,88 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     private func prewarmQwenASRIfNeeded() {
-        guard MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR else { return }
+        guard shouldUseQwenASR else { return }
         guard let config = Qwen3ASRTranscriber.Configuration.resolvedDefault() else { return }
-        let shouldStart: Bool = lock.withLock {
-            if qwenASR != nil || qwenLoadTask != nil { return false }
+        let launch: (transcriber: Qwen3ASRTranscriber, generation: Int)? = lock.withLock {
+            if qwenPrewarmed || qwenLoadTask != nil { return nil }
+            let resolvedDir = config.modelDirectory.resolvingSymlinksInPath().standardizedFileURL
+            qwenLoadGeneration &+= 1
+            let generation = qwenLoadGeneration
+            if let existing = qwenASR,
+               existing.configuration.modelDirectory.resolvingSymlinksInPath().standardizedFileURL == resolvedDir {
+                isLoadingQwen = true
+                return (existing, generation)
+            }
+            let created = Qwen3ASRTranscriber(configuration: config)
+            qwenASR = created
+            qwenPrewarmed = false
             isLoadingQwen = true
-            return true
+            return (created, generation)
         }
-        guard shouldStart else { return }
+        guard let launch else { return }
+        let transcriber = launch.transcriber
+        let generation = launch.generation
         postDidChange()
 
         let task = Task.detached(priority: .utility) { [self] in
             let start = Date()
             do {
                 let loadedVAD = await loadVADBackendIfNeeded()
-                let transcriber = Qwen3ASRTranscriber(configuration: config)
                 try await transcriber.prewarm()
                 try Task.checkCancellation()
                 await MacLearningDebugLog.log(
                     "qwen3-asr: ready model=\(config.modelDirectory.lastPathComponent) prewarm=\(Int(Date().timeIntervalSince(start) * 1_000))ms"
                 )
-                lock.withLock {
+                let stillCurrent: Bool = lock.withLock {
                     if self.vadBackend == nil {
                         self.vadBackend = loadedVAD
                     }
-                    if MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR {
+                    guard self.qwenLoadGeneration == generation else { return false }
+                    if self.shouldUseQwenASR {
                         self.qwenASR = transcriber
+                        self.qwenPrewarmed = true
+                    } else if self.qwenASR === transcriber {
+                        self.qwenASR = nil
+                        self.qwenPrewarmed = false
                     }
                     self.qwenLoadTask = nil
                     self.isLoadingQwen = false
                     self.lastMLXActivityAt = Date()
+                    return true
                 }
-                scheduleIdleCacheTrim()
-                postDidChange()
+                if stillCurrent {
+                    scheduleIdleCacheTrim()
+                    postDidChange()
+                }
             } catch is CancellationError {
                 lock.withLock {
+                    guard self.qwenLoadGeneration == generation else { return }
                     self.qwenLoadTask = nil
                     self.isLoadingQwen = false
                 }
             } catch {
                 await MacLearningDebugLog.log("qwen3-asr: load failed error=\(error)")
-                lock.withLock {
+                let stillCurrent: Bool = lock.withLock {
+                    guard self.qwenLoadGeneration == generation else { return false }
+                    if self.qwenASR === transcriber && !self.qwenPrewarmed {
+                        self.qwenASR = nil
+                    }
                     self.qwenLoadTask = nil
                     self.isLoadingQwen = false
+                    return true
                 }
-                postDidChange()
+                if stillCurrent {
+                    postDidChange()
+                }
             }
         }
-        lock.withLock { qwenLoadTask = task }
+        lock.withLock {
+            if qwenLoadGeneration == generation {
+                qwenLoadTask = task
+            } else {
+                task.cancel()
+            }
+        }
     }
 
     private func loadVADBackendIfNeeded() async -> VADBackend {
@@ -520,6 +622,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 abPolisherA = nil
                 abPolisherB = nil
                 qwenASR = nil
+                qwenPrewarmed = false
                 loadedProfile = nil
                 isWeightsUnloadedForIdle = true
                 return true
@@ -564,7 +667,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
             idleCacheTrimTask = nil
             idleWeightUnloadTask?.cancel()
             idleWeightUnloadTask = nil
-            return isWeightsUnloadedForIdle && polisher == nil && loadTask == nil
+            return isWeightsUnloadedForIdle && (polisher == nil || (shouldUseQwenASR && qwenASR == nil)) && loadTask == nil
         }
         if needsReload {
             prewarm()
@@ -573,7 +676,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         let snapshot: (idleSeconds: TimeInterval, qwen: Qwen3ASRTranscriber?, polisher: MLXDraftPolisher?)? = lock.withLock {
             let idle = Date().timeIntervalSince(lastMLXActivityAt)
             guard idle >= thresholdSeconds, wakeTask == nil else { return nil }
-            let needsQwen = MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR
+            let needsQwen = shouldUseQwenASR
             return (idle, needsQwen ? qwenASR : nil, polisher)
         }
         guard let snapshot, snapshot.qwen != nil || snapshot.polisher != nil else { return }
@@ -613,7 +716,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
     }
 
     var isQwenASRReady: Bool {
-        lock.withLock { qwenASR != nil && MacSpeculativePolishSettings.asrArchitectureMode.needsQwenASR }
+        lock.withLock { qwenASR != nil && shouldUseQwenASR }
     }
 
     var qwenASRDisplayName: String {
@@ -660,12 +763,20 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         context: PolishContext = PolishContext(),
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacSpeculativeSession? {
-        let engines: (XASRRecognizer?, Qwen3ASRTranscriber?, MLXDraftPolisher?, Bool, Float?, (any VoiceActivityClassifier)?) = lock.withLock {
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        let fallbackQwenConfig = Qwen3ASRTranscriber.Configuration.resolvedDefault()
+        let engines: (XASRRecognizer?, Qwen3ASRTranscriber?, MLXDraftPolisher?, Bool, Float?, (any VoiceActivityClassifier)?, Bool) = lock.withLock {
             let nf = lastNoiseFloorRMS
             let canColdWake = (isWeightsUnloadedForIdle || isReloading)
-            return (recognizer, qwenASR, polisher, canColdWake, nf, resolveVoiceActivityClassifierLocked(carriedNoiseFloor: nf))
+            let preferQwen = (mode != .xasr) || (recognizer == nil)
+            var createdColdQwen = false
+            if preferQwen && qwenASR == nil, let qwenConfig = fallbackQwenConfig {
+                qwenASR = Qwen3ASRTranscriber(configuration: qwenConfig)
+                qwenPrewarmed = false
+                createdColdQwen = true
+            }
+            return (recognizer, qwenASR, polisher, canColdWake, nf, resolveVoiceActivityClassifierLocked(carriedNoiseFloor: nf), createdColdQwen)
         }
-        guard let xasr = engines.0 else { return nil }
         let activePolisher: any DraftPolisher
         let preparePolisher: (@Sendable () async throws -> Void)?
         if let readyPolisher = engines.2 {
@@ -680,9 +791,11 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         } else {
             return nil
         }
-        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        if engines.6 {
+            prewarmQwenASRIfNeeded()
+        }
         let effectiveQwenHotwords = qwenHotwords ?? []
-        if mode != .xasr, let qwen = engines.1 {
+        if (mode != .xasr || engines.0 == nil), let qwen = engines.1 {
             let chunked = ChunkedQwenASRRecognizer(
                 transcriber: qwen,
                 initialNoiseFloorRMS: engines.4,
@@ -706,6 +819,7 @@ final class MacSpeculativeEngines: @unchecked Sendable {
             }
             return session
         }
+        guard let xasr = engines.0 else { return nil }
         return MacSpeculativeSession(
             engineLabel: "xasr",
             startStream: { xasr.start(sampleRate: 16_000, hotwords: hotwords) },
@@ -764,17 +878,28 @@ final class MacSpeculativeEngines: @unchecked Sendable {
         qwenHotwords: [String]? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) -> MacCommandSession? {
-        let engines: (XASRRecognizer?, Qwen3ASRTranscriber?, MLXDraftPolisher?, Bool, Float?, (any VoiceActivityClassifier)?) = lock.withLock {
+        let mode = MacSpeculativePolishSettings.asrArchitectureMode
+        let fallbackQwenConfig = Qwen3ASRTranscriber.Configuration.resolvedDefault()
+        let engines: (XASRRecognizer?, Qwen3ASRTranscriber?, MLXDraftPolisher?, Bool, Float?, (any VoiceActivityClassifier)?, Bool) = lock.withLock {
             let nf = lastNoiseFloorRMS
-            return (recognizer, qwenASR, polisher, isWeightsUnloadedForIdle || isReloading, nf, resolveVoiceActivityClassifierLocked(carriedNoiseFloor: nf))
+            let preferQwen = (mode != .xasr) || (recognizer == nil)
+            var createdColdQwen = false
+            if preferQwen && qwenASR == nil, let qwenConfig = fallbackQwenConfig {
+                qwenASR = Qwen3ASRTranscriber(configuration: qwenConfig)
+                qwenPrewarmed = false
+                createdColdQwen = true
+            }
+            return (recognizer, qwenASR, polisher, isWeightsUnloadedForIdle || isReloading, nf, resolveVoiceActivityClassifierLocked(carriedNoiseFloor: nf), createdColdQwen)
         }
-        guard let xasr = engines.0, supportsV6Modes else { return nil }
+        guard supportsV6Modes else { return nil }
         if engines.2 == nil {
             guard engines.3 else { return nil }
             prewarm()
         }
-        let mode = MacSpeculativePolishSettings.asrArchitectureMode
-        let chunked = (mode != .xasr ? engines.1.map {
+        if engines.6 {
+            prewarmQwenASRIfNeeded()
+        }
+        let chunked = ((mode != .xasr || engines.0 == nil) ? engines.1.map {
             ChunkedQwenASRRecognizer(
                 transcriber: $0,
                 initialNoiseFloorRMS: engines.4,
@@ -783,8 +908,9 @@ final class MacSpeculativeEngines: @unchecked Sendable {
                 onNoiseFloorUpdated: { [weak self] nf in self?.recordNoiseFloorRMS(nf) }
             )
         } : nil)
+        guard chunked != nil || engines.0 != nil else { return nil }
         return MacCommandSession(
-            xasr: xasr,
+            xasr: engines.0,
             chunkedQwen: chunked,
             polisher: engines.2,
             selection: selection,
@@ -859,7 +985,7 @@ final class MacCommandSession: @unchecked Sendable {
     private var sessionClosed = false
 
     init(
-        xasr: XASRRecognizer,
+        xasr: XASRRecognizer?,
         chunkedQwen: ChunkedQwenASRRecognizer?,
         polisher: MLXDraftPolisher?,
         selection: String,
@@ -876,11 +1002,16 @@ final class MacCommandSession: @unchecked Sendable {
             self.finishASR = { await chunkedQwen.finish() }
             self.cancelASR = { chunkedQwen.cancel() }
             events = chunkedQwen.start(sampleRate: 16_000, hotwords: qwenHotwords ?? [])
-        } else {
+        } else if let xasr {
             self.acceptSamples = { xasr.accept(samples: $0) }
             self.finishASR = { await xasr.finish() }
             self.cancelASR = {}
             events = xasr.start(sampleRate: 16_000, hotwords: hotwords)
+        } else {
+            self.acceptSamples = { _ in }
+            self.finishASR = { "" }
+            self.cancelASR = {}
+            events = AsyncStream { $0.finish() }
         }
         feeder = Task {
             for await event in events {

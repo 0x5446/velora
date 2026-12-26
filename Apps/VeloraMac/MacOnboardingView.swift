@@ -265,7 +265,7 @@ struct MacOnboardingView: View {
                     .font(VeloraFont.caption(11.5))
                     .foregroundStyle(Color.veloraInkSecondary)
 
-                MacModelManagerView(compact: true)
+                MacModelManagerView(mode: .onboarding)
             }
         }
     }

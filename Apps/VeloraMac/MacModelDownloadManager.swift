@@ -31,7 +31,13 @@ enum MacModelInstallState: Equatable {
     /// Detected in a custom environment-configured directory (`VELORA_MODELS_DIR`).
     case installedExternal(path: String)
     case queued
-    case downloading(fraction: Double, bytesCompleted: Int64, bytesTotal: Int64, fileLabel: String)
+    case downloading(
+        fraction: Double,
+        bytesCompleted: Int64,
+        bytesTotal: Int64,
+        bytesPerSecond: Double,
+        fileLabel: String
+    )
     case verifying(detail: String)
     case failed(message: String)
 
@@ -50,14 +56,26 @@ enum MacModelInstallState: Equatable {
     }
 }
 
-/// Resumable, SHA-256 verified, progressive on-device model downloader.
+struct MacTierAggregateProgress: Equatable {
+    var fraction: Double
+    var bytesCompleted: Int64
+    var bytesTotal: Int64
+    var bytesPerSecond: Double
+    var activeCount: Int
+    var completedCount: Int
+    var totalCount: Int
+}
+
+/// Resumable, SHA-256 verified, parallel on-device model downloader.
 ///
 /// Installs models atomically into `~/Library/Application Support/Velora/Models/`
-/// with zero Python or terminal dependencies and immediately prewarms the loaded
-/// engines once a model finishes installing.
+/// with zero Python or terminal dependencies, supports parallel multi-model and
+/// multi-file downloads (both HuggingFace Global and HF-Mirror China), and
+/// immediately prewarms the loaded engines once a model finishes installing.
 @MainActor
 final class MacModelDownloadManager: ObservableObject {
     static let shared = MacModelDownloadManager()
+    private static let maxConcurrentFilesPerRepo = 4
 
     @Published private(set) var states: [VeloraModelID: MacModelInstallState] = [:]
     @Published var mirror: VeloraModelMirror = MacModelMirrorSettings.current {
@@ -66,11 +84,13 @@ final class MacModelDownloadManager: ObservableObject {
         }
     }
     @Published private(set) var isRunningRecommendedBundle = false
+    @Published private(set) var activeTierDownload: VeloraModelTier?
 
     private var activeTasks: [VeloraModelID: Task<Void, Never>] = [:]
-    private var activeDelegates: [VeloraModelID: SingleFileDownloadController] = [:]
-    private var pendingBundleQueue: [VeloraModelID] = []
+    private var activeRunIDs: [VeloraModelID: UUID] = [:]
+    private var activeDelegates: [VeloraModelID: [String: SingleFileDownloadController]] = [:]
     private var bundleTask: Task<Void, Never>?
+    private var activeBundleRunID: UUID?
 
     private init() {
         refreshInstallationStatus()
@@ -92,8 +112,70 @@ final class MacModelDownloadManager: ObservableObject {
         MacSpeculativeEngines.assetsAvailable
     }
 
+    var isAnyDownloadActive: Bool {
+        !activeTasks.isEmpty || isRunningRecommendedBundle
+    }
+
+    var totalManagedDiskBytes: Int64 {
+        VeloraModelCatalog.allModels.reduce(Int64(0)) { sum, descriptor in
+            if case .installedManaged(let bytes) = state(for: descriptor.id) {
+                return sum + bytes
+            }
+            return sum
+        }
+    }
+
     func state(for id: VeloraModelID) -> MacModelInstallState {
         states[id] ?? .notInstalled
+    }
+
+    func aggregateProgress(for models: [VeloraModelID]) -> MacTierAggregateProgress {
+        var total: Int64 = 0
+        var completed: Int64 = 0
+        var speed: Double = 0
+        var active = 0
+        var doneCount = 0
+
+        for id in models {
+            let approx = VeloraModelCatalog.descriptor(for: id).approxSizeBytes
+            switch state(for: id) {
+            case .installedManaged(let bytes):
+                let size = bytes > 0 ? bytes : approx
+                total += size
+                completed += size
+                doneCount += 1
+            case .installedExternal:
+                total += approx
+                completed += approx
+                doneCount += 1
+            case .downloading(_, let done, let expected, let bps, _):
+                let size = max(expected, approx)
+                total += size
+                completed += min(done, size)
+                speed += max(0, bps)
+                active += 1
+            case .verifying:
+                total += approx
+                completed += approx
+                active += 1
+            case .queued:
+                total += approx
+                active += 1
+            case .notInstalled, .failed:
+                total += approx
+            }
+        }
+
+        let fraction = total > 0 ? min(1.0, max(0.0, Double(completed) / Double(total))) : 0
+        return MacTierAggregateProgress(
+            fraction: fraction,
+            bytesCompleted: completed,
+            bytesTotal: total,
+            bytesPerSecond: speed,
+            activeCount: active,
+            completedCount: doneCount,
+            totalCount: models.count
+        )
     }
 
     func refreshInstallationStatus() {
@@ -111,7 +193,6 @@ final class MacModelDownloadManager: ObservableObject {
                     states[descriptor.id] = .installedExternal(path: stdPath)
                 }
             } else if case .failed = states[descriptor.id] {
-                // Keep visible error message until user retries or dismisses.
                 continue
             } else {
                 states[descriptor.id] = .notInstalled
@@ -119,52 +200,60 @@ final class MacModelDownloadManager: ObservableObject {
         }
     }
 
-    /// Progressive 2-step setup: installs fast streaming X-ASR (~134 MB) first so
-    /// the user can speak within ~30s, then installs the RAM-recommended polisher
-    /// and optional Qwen3-ASR in sequence. Every active step runs through
-    /// `startDownloadTask(for:mirror:)` so `activeTasks` is the single source of truth.
-    func downloadRecommendedBundle() {
-        guard !isRunningRecommendedBundle else { return }
-        let rec = VeloraHardwareRecommendation.recommend(languagePreset: MacLanguagePresetSettings.current)
-        let bundle = VeloraModelCatalog.recommendedBundle(for: rec)
-        let missing = bundle.filter { !state(for: $0).isInstalled && activeTasks[$0] == nil }
+    /// Downloads all missing models in the selected tier concurrently so fast
+    /// lightweight components finish first while larger weights saturate bandwidth
+    /// in parallel.
+    func downloadTier(_ tier: VeloraModelTier) {
+        // Align active app settings with the user's selected tier.
+        MacSpeculativePolishSettings.modelProfile = tier.polishProfile
+        MacASRArchitectureMode.current = tier.prefersQwenASR ? .qwen3Chunked : .xasr
+
+        let missing = tier.models.filter { !state(for: $0).isInstalled && activeTasks[$0] == nil }
         guard !missing.isEmpty else {
             refreshInstallationStatus()
+            MacSpeculativeEngines.shared.reloadForCurrentProfile()
+            MacSpeculativeEngines.shared.reloadASRArchitectureMode()
             return
         }
 
         isRunningRecommendedBundle = true
-        pendingBundleQueue = missing
-        for id in missing {
-            states[id] = .queued
-        }
+        activeTierDownload = tier
         let chosenMirror = mirror
+        let bundleRunID = UUID()
+        activeBundleRunID = bundleRunID
+
+        let tasks = missing.map { id in
+            startDownloadTask(for: id, mirror: chosenMirror)
+        }
+
         bundleTask?.cancel()
         bundleTask = Task { @MainActor [weak self] in
             defer {
-                if let self {
-                    let remaining = self.pendingBundleQueue
-                    self.pendingBundleQueue.removeAll()
-                    for id in remaining where self.states[id] == .queued && self.activeTasks[id] == nil {
-                        self.states[id] = .notInstalled
-                    }
+                if let self, self.activeBundleRunID == bundleRunID {
                     self.isRunningRecommendedBundle = false
+                    self.activeTierDownload = nil
                     self.bundleTask = nil
+                    self.activeBundleRunID = nil
                     self.refreshInstallationStatus()
                 }
             }
-            while let self, !Task.isCancelled, !self.pendingBundleQueue.isEmpty {
-                let id = self.pendingBundleQueue.removeFirst()
-                if self.state(for: id).isInstalled { continue }
-                let task = self.startDownloadTask(for: id, mirror: chosenMirror)
+            for task in tasks {
                 await task.value
             }
         }
     }
 
+    func downloadRecommendedBundle() {
+        let rec = VeloraHardwareRecommendation.recommend(languagePreset: MacLanguagePresetSettings.current)
+        downloadTier(VeloraModelTier.recommended(for: rec))
+    }
+
     func startDownload(for id: VeloraModelID) {
-        pendingBundleQueue.removeAll { $0 == id }
         _ = startDownloadTask(for: id, mirror: mirror)
+    }
+
+    private func isCurrentRun(_ runID: UUID, for id: VeloraModelID) -> Bool {
+        activeRunIDs[id] == runID
     }
 
     @discardableResult
@@ -172,37 +261,53 @@ final class MacModelDownloadManager: ObservableObject {
         if let existing = activeTasks[id] {
             return existing
         }
+        let runID = UUID()
+        activeRunIDs[id] = runID
         states[id] = .queued
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
-            await self.performDownload(id: id, mirror: mirror)
+            await self.performDownload(id: id, runID: runID, mirror: mirror)
         }
         activeTasks[id] = task
         return task
     }
 
     func cancelDownload(for id: VeloraModelID) {
-        pendingBundleQueue.removeAll { $0 == id }
-        activeDelegates[id]?.cancelSavingResumeData()
+        activeRunIDs[id] = nil
+        if let controllers = activeDelegates.removeValue(forKey: id) {
+            for controller in controllers.values {
+                controller.cancelSavingResumeData()
+            }
+        }
         activeTasks[id]?.cancel()
         activeTasks[id] = nil
-        activeDelegates[id] = nil
         if states[id]?.isBusy == true {
             states[id] = .notInstalled
+        }
+        if activeTasks.isEmpty {
+            activeBundleRunID = nil
+            bundleTask?.cancel()
+            bundleTask = nil
+            isRunningRecommendedBundle = false
+            activeTierDownload = nil
         }
         refreshInstallationStatus()
     }
 
     func cancelAllDownloads() {
-        pendingBundleQueue.removeAll()
+        activeBundleRunID = nil
+        activeRunIDs.removeAll()
         bundleTask?.cancel()
         bundleTask = nil
         isRunningRecommendedBundle = false
-        for id in Array(activeDelegates.keys) {
-            activeDelegates[id]?.cancelSavingResumeData()
+        activeTierDownload = nil
+        for controllers in activeDelegates.values {
+            for controller in controllers.values {
+                controller.cancelSavingResumeData()
+            }
         }
-        for id in Array(activeTasks.keys) {
-            activeTasks[id]?.cancel()
+        for task in activeTasks.values {
+            task.cancel()
         }
         activeDelegates.removeAll()
         activeTasks.removeAll()
@@ -227,10 +332,8 @@ final class MacModelDownloadManager: ObservableObject {
         switch id {
         case .polish4B, .polish17B:
             MacSpeculativeEngines.shared.reloadForCurrentProfile()
-        case .qwen3ASR06B, .qwen3ASR17B:
+        case .qwen3ASR06B, .qwen3ASR17B, .xasrStreaming:
             MacSpeculativeEngines.shared.reloadASRArchitectureMode()
-        case .xasrStreaming:
-            break
         }
     }
 
@@ -243,14 +346,18 @@ final class MacModelDownloadManager: ObservableObject {
 
     // MARK: - Core Download Execution
 
-    private func performDownload(id: VeloraModelID, mirror: VeloraModelMirror) async {
+    private func performDownload(id: VeloraModelID, runID: UUID, mirror: VeloraModelMirror) async {
         let descriptor = VeloraModelCatalog.descriptor(for: id)
         defer {
-            activeTasks[id] = nil
-            activeDelegates[id] = nil
+            if isCurrentRun(runID, for: id) {
+                activeTasks[id] = nil
+                activeDelegates[id] = nil
+                activeRunIDs[id] = nil
+            }
         }
 
         do {
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             let modelsRoot = VeloraModelPaths.applicationSupportModelsDirectory()
             let stagingRoot = VeloraModelPaths.stagingDirectory()
             try FileManager.default.createDirectory(at: modelsRoot, withIntermediateDirectories: true)
@@ -268,6 +375,7 @@ final class MacModelDownloadManager: ObservableObject {
             case .tarBz2Archive(let url, let expectedSHA, let expectedRoot):
                 try await downloadAndInstallTarBz2(
                     id: id,
+                    runID: runID,
                     url: url,
                     expectedSHA256: expectedSHA,
                     expectedArchiveRoot: expectedRoot,
@@ -278,6 +386,7 @@ final class MacModelDownloadManager: ObservableObject {
             case .huggingFaceRepo(let repoID, let revision):
                 try await downloadAndInstallHuggingFaceRepo(
                     id: id,
+                    runID: runID,
                     repoID: repoID,
                     revision: revision,
                     mirror: mirror,
@@ -287,20 +396,44 @@ final class MacModelDownloadManager: ObservableObject {
                 )
             }
 
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             try? FileManager.default.removeItem(at: stagingDir)
             let finalBytes = Self.directorySizeBytes(destDir)
             states[id] = .installedManaged(sizeBytes: finalBytes)
             notifyEnginesAfterInstall(id: id)
         } catch is CancellationError {
+            guard isCurrentRun(runID, for: id) else { return }
             states[id] = .notInstalled
             refreshInstallationStatus()
         } catch {
+            guard isCurrentRun(runID, for: id) else { return }
             states[id] = .failed(message: error.localizedDescription)
         }
     }
 
+    private func registerController(
+        _ controller: SingleFileDownloadController,
+        for id: VeloraModelID,
+        runID: UUID,
+        key: String
+    ) throws {
+        guard isCurrentRun(runID, for: id) else {
+            throw CancellationError()
+        }
+        var map = activeDelegates[id] ?? [:]
+        map[key] = controller
+        activeDelegates[id] = map
+    }
+
+    private func unregisterController(_ controller: SingleFileDownloadController, for id: VeloraModelID, key: String) {
+        guard var map = activeDelegates[id], map[key] === controller else { return }
+        map.removeValue(forKey: key)
+        activeDelegates[id] = map.isEmpty ? nil : map
+    }
+
     private func downloadAndInstallTarBz2(
         id: VeloraModelID,
+        runID: UUID,
         url: URL,
         expectedSHA256: String,
         expectedArchiveRoot: String,
@@ -313,6 +446,7 @@ final class MacModelDownloadManager: ObservableObject {
 
         var alreadyVerified = false
         if FileManager.default.fileExists(atPath: archiveFile.path) {
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             states[id] = .verifying(detail: MacL10n.tr("download.verifying_existing"))
             if (try? await Self.sha256Hex(of: archiveFile)) == expectedSHA256.lowercased() {
                 alreadyVerified = true
@@ -322,15 +456,18 @@ final class MacModelDownloadManager: ObservableObject {
         }
 
         if !alreadyVerified {
+            let tracker = RepoProgressTracker(totalExpectedBytes: approxBytes)
             try await downloadSingleFileWithResumeFallback(
                 id: id,
+                runID: runID,
+                fileKey: "archive.tar.bz2",
                 url: url,
                 destinationFile: archiveFile,
                 resumeDataFile: resumeFile,
                 fileLabel: "X-ASR",
-                bytesPrior: 0,
-                overallTotalBytes: approxBytes
+                tracker: tracker
             )
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             states[id] = .verifying(detail: MacL10n.tr("download.verifying_sha256"))
             let actual = try await Self.sha256Hex(of: archiveFile)
             guard actual == expectedSHA256.lowercased() else {
@@ -339,12 +476,14 @@ final class MacModelDownloadManager: ObservableObject {
             }
         }
 
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         states[id] = .verifying(detail: MacL10n.tr("download.extracting"))
         let unpackDir = stagingDir.appendingPathComponent("unpacked", isDirectory: true)
         try? FileManager.default.removeItem(at: unpackDir)
         try FileManager.default.createDirectory(at: unpackDir, withIntermediateDirectories: true)
 
         try await Self.extractTarBz2Safely(archive: archiveFile, into: unpackDir)
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         let extractedModelDir = unpackDir.appendingPathComponent(expectedArchiveRoot, isDirectory: true)
         let tokensURL = extractedModelDir.appendingPathComponent("tokens.txt")
         guard FileManager.default.fileExists(atPath: tokensURL.path) else {
@@ -354,7 +493,6 @@ final class MacModelDownloadManager: ObservableObject {
             throw DownloadError.unexpectedArchiveLayout
         }
 
-        // Generate xasr_bpe.vocab in pure Swift so hotword biasing works out of the box.
         let vocabURL = extractedModelDir.appendingPathComponent("xasr_bpe.vocab")
         if !FileManager.default.fileExists(atPath: vocabURL.path),
            let tokensText = try? String(contentsOf: tokensURL, encoding: .utf8) {
@@ -364,11 +502,51 @@ final class MacModelDownloadManager: ObservableObject {
             }
         }
 
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         try Self.atomicInstall(from: extractedModelDir, to: destDir)
+    }
+
+    private func fetchManifestData(url: URL, repoID: String) async throws -> Data {
+        var lastError: Error?
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse {
+                    if (200...299).contains(http.statusCode) {
+                        return data
+                    }
+                    let statusError = DownloadError.httpStatus(http.statusCode, repoID)
+                    // Retry transient 5xx / 429 once; fail fast on 4xx client errors.
+                    if (http.statusCode >= 500 || http.statusCode == 429), attempt == 0 {
+                        lastError = statusError
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
+                    throw statusError
+                }
+                return data
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let downloadErr as DownloadError {
+                throw downloadErr
+            } catch {
+                lastError = error
+                if attempt == 0 {
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+                throw error
+            }
+        }
+        throw lastError ?? DownloadError.emptyRepository(repoID)
     }
 
     private func downloadAndInstallHuggingFaceRepo(
         id: VeloraModelID,
+        runID: UUID,
         repoID: String,
         revision: String,
         mirror: VeloraModelMirror,
@@ -376,12 +554,11 @@ final class MacModelDownloadManager: ObservableObject {
         stagingDir: URL,
         destDir: URL
     ) async throws {
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         states[id] = .verifying(detail: MacL10n.tr("download.fetching_manifest"))
         let treeURL = VeloraModelCatalog.treeAPIURL(repoID: repoID, revision: revision, mirror: mirror)
-        let (treeData, response) = try await URLSession.shared.data(from: treeURL)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw DownloadError.httpStatus(http.statusCode, repoID)
-        }
+        let treeData = try await fetchManifestData(url: treeURL, repoID: repoID)
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         let remoteFiles = try VeloraModelCatalog.parseHuggingFaceTreeJSON(treeData)
         guard !remoteFiles.isEmpty else {
             throw DownloadError.emptyRepository(repoID)
@@ -400,13 +577,18 @@ final class MacModelDownloadManager: ObservableObject {
             at: modelsRoot
         )
 
-        var completedBytes: Int64 = 0
+        let tracker = RepoProgressTracker(totalExpectedBytes: totalBytes)
+        var pendingFiles: [VeloraRemoteFile] = []
+
+        // Pass 1: Reuse already-verified staged files so restarts are instant.
         for file in remoteFiles {
             try Task.checkCancellation()
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             let targetFile = payloadDir.appendingPathComponent(file.path)
-            let parentDir = targetFile.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-
+            try FileManager.default.createDirectory(
+                at: targetFile.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
             if FileManager.default.fileExists(atPath: targetFile.path) {
                 let verified: Bool
                 if let expectedSHA = file.sha256 {
@@ -419,13 +601,14 @@ final class MacModelDownloadManager: ObservableObject {
                 } else {
                     verified = false
                 }
+                guard isCurrentRun(runID, for: id) else { throw CancellationError() }
                 if verified {
-                    completedBytes += file.size
-                    let fraction = min(1.0, Double(completedBytes) / Double(totalBytes))
+                    let snap = tracker.markCompleted(fileKey: file.path, bytes: file.size)
                     states[id] = .downloading(
-                        fraction: fraction,
-                        bytesCompleted: completedBytes,
-                        bytesTotal: totalBytes,
+                        fraction: snap.fraction,
+                        bytesCompleted: snap.completed,
+                        bytesTotal: snap.total,
+                        bytesPerSecond: 0,
                         fileLabel: file.path
                     )
                     continue
@@ -433,109 +616,197 @@ final class MacModelDownloadManager: ObservableObject {
                     try? FileManager.default.removeItem(at: targetFile)
                 }
             }
+            pendingFiles.append(file)
+        }
 
-            let fileURL = VeloraModelCatalog.resolveFileURL(
-                repoID: repoID,
-                revision: revision,
-                filePath: file.path,
-                mirror: mirror
-            )
-            // Scope resume file by mirror so switching between HuggingFace and HF-Mirror
-            // never reuses stale resumeData pinned to the previous host.
-            let safeResumeName = "\(mirror.rawValue)_" + file.path.replacingOccurrences(of: "/", with: "_") + ".resume"
-            let resumeFile = resumeDir.appendingPathComponent(safeResumeName)
+        // Download largest files first so parallel workers saturate bandwidth cleanly.
+        let orderedPending = pendingFiles.sorted { $0.size > $1.size }
+        let concurrency = min(Self.maxConcurrentFilesPerRepo, max(1, orderedPending.count))
 
-            try await downloadSingleFileWithResumeFallback(
-                id: id,
-                url: fileURL,
-                destinationFile: targetFile,
-                resumeDataFile: resumeFile,
-                fileLabel: file.path,
-                bytesPrior: completedBytes,
-                overallTotalBytes: totalBytes
-            )
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var nextIndex = 0
 
-            if let expectedSHA = file.sha256 {
-                states[id] = .verifying(detail: MacL10n.tr("download.verifying_file", file.path))
-                let actual = try await Self.sha256Hex(of: targetFile)
-                guard actual == expectedSHA else {
-                    try? FileManager.default.removeItem(at: targetFile)
-                    throw DownloadError.checksumMismatch(file: file.path)
-                }
-            } else if file.size > 0 {
-                let attrs = try? FileManager.default.attributesOfItem(atPath: targetFile.path)
-                let actualSize = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
-                guard actualSize == file.size else {
-                    try? FileManager.default.removeItem(at: targetFile)
-                    throw DownloadError.checksumMismatch(file: file.path)
+            func enqueueNext() {
+                guard nextIndex < orderedPending.count else { return }
+                let file = orderedPending[nextIndex]
+                nextIndex += 1
+                group.addTask { [self] in
+                    try await self.downloadAndVerifySingleRepoFile(
+                        id: id,
+                        runID: runID,
+                        repoID: repoID,
+                        revision: revision,
+                        mirror: mirror,
+                        file: file,
+                        payloadDir: payloadDir,
+                        resumeDir: resumeDir,
+                        tracker: tracker
+                    )
                 }
             }
 
-            completedBytes += file.size
+            for _ in 0..<concurrency {
+                enqueueNext()
+            }
+            while try await group.next() != nil {
+                enqueueNext()
+            }
         }
 
-        // Verify required model files exist before swapping into Application Support.
-        let hasConfig = FileManager.default.fileExists(atPath: payloadDir.appendingPathComponent("config.json").path)
-        let hasWeights = ((try? FileManager.default.contentsOfDirectory(atPath: payloadDir.path)) ?? [])
-            .contains { $0.hasSuffix(".safetensors") }
-        guard hasConfig && hasWeights else {
-            throw DownloadError.incompleteModelBundle(repoID)
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
+
+        // Verify required model files exist before atomically installing into Application Support.
+        if id == .xasrStreaming {
+            let tokensURL = payloadDir.appendingPathComponent("tokens.txt")
+            let hasOnnx = ((try? FileManager.default.contentsOfDirectory(atPath: payloadDir.path)) ?? [])
+                .contains { $0.hasSuffix(".onnx") }
+            guard FileManager.default.fileExists(atPath: tokensURL.path) && hasOnnx else {
+                throw DownloadError.incompleteModelBundle(repoID)
+            }
+            // Generate xasr_bpe.vocab if not present in the remote repo.
+            let vocabURL = payloadDir.appendingPathComponent("xasr_bpe.vocab")
+            if !FileManager.default.fileExists(atPath: vocabURL.path),
+               let tokensText = try? String(contentsOf: tokensURL, encoding: .utf8) {
+                let vocab = VeloraModelCatalog.generateXASRBPEVocab(fromTokensText: tokensText)
+                if !vocab.isEmpty {
+                    try vocab.write(to: vocabURL, atomically: true, encoding: .utf8)
+                }
+            }
+        } else {
+            let hasConfig = FileManager.default.fileExists(atPath: payloadDir.appendingPathComponent("config.json").path)
+            let hasWeights = ((try? FileManager.default.contentsOfDirectory(atPath: payloadDir.path)) ?? [])
+                .contains { $0.hasSuffix(".safetensors") }
+            guard hasConfig && hasWeights else {
+                throw DownloadError.incompleteModelBundle(repoID)
+            }
         }
 
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
         try Self.atomicInstall(from: payloadDir, to: destDir)
     }
 
-    /// Runs a single file download; if cached `resumeData` fails due to an expired
-    /// presigned CDN URL or HTTP 403/416 (any non-cancellation error), automatically
-    /// purges the stale `.resume` file and retries once cleanly from `url`.
+    private func downloadAndVerifySingleRepoFile(
+        id: VeloraModelID,
+        runID: UUID,
+        repoID: String,
+        revision: String,
+        mirror: VeloraModelMirror,
+        file: VeloraRemoteFile,
+        payloadDir: URL,
+        resumeDir: URL,
+        tracker: RepoProgressTracker
+    ) async throws {
+        try Task.checkCancellation()
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
+        let targetFile = payloadDir.appendingPathComponent(file.path)
+        let fileURL = VeloraModelCatalog.resolveFileURL(
+            repoID: repoID,
+            revision: revision,
+            filePath: file.path,
+            mirror: mirror
+        )
+        let safeResumeName = "\(mirror.rawValue)_" + file.path.replacingOccurrences(of: "/", with: "_") + ".resume"
+        let resumeFile = resumeDir.appendingPathComponent(safeResumeName)
+
+        try await downloadSingleFileWithResumeFallback(
+            id: id,
+            runID: runID,
+            fileKey: file.path,
+            url: fileURL,
+            destinationFile: targetFile,
+            resumeDataFile: resumeFile,
+            fileLabel: file.path,
+            tracker: tracker
+        )
+
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
+        if let expectedSHA = file.sha256 {
+            let actual = try await Self.sha256Hex(of: targetFile)
+            guard actual == expectedSHA else {
+                try? FileManager.default.removeItem(at: targetFile)
+                throw DownloadError.checksumMismatch(file: file.path)
+            }
+        } else if file.size > 0 {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: targetFile.path)
+            let actualSize = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+            guard actualSize == file.size else {
+                try? FileManager.default.removeItem(at: targetFile)
+                throw DownloadError.checksumMismatch(file: file.path)
+            }
+        }
+
+        guard isCurrentRun(runID, for: id) else { throw CancellationError() }
+        let snap = tracker.markCompleted(fileKey: file.path, bytes: file.size)
+        if case .downloading = states[id] {
+            states[id] = .downloading(
+                fraction: snap.fraction,
+                bytesCompleted: snap.completed,
+                bytesTotal: snap.total,
+                bytesPerSecond: snap.bytesPerSecond,
+                fileLabel: file.path
+            )
+        }
+    }
+
+    /// Runs a single file download with automatic resume fallback and one transient retry.
     private func downloadSingleFileWithResumeFallback(
         id: VeloraModelID,
+        runID: UUID,
+        fileKey: String,
         url: URL,
         destinationFile: URL,
         resumeDataFile: URL,
         fileLabel: String,
-        bytesPrior: Int64,
-        overallTotalBytes: Int64
+        tracker: RepoProgressTracker
     ) async throws {
         let hadResumeData = FileManager.default.fileExists(atPath: resumeDataFile.path)
         do {
             try await downloadSingleFile(
                 id: id,
+                runID: runID,
+                fileKey: fileKey,
                 url: url,
                 destinationFile: destinationFile,
                 resumeDataFile: resumeDataFile,
                 allowResume: hadResumeData,
                 fileLabel: fileLabel,
-                bytesPrior: bytesPrior,
-                overallTotalBytes: overallTotalBytes
+                tracker: tracker
             )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            guard hadResumeData else { throw error }
-            try? FileManager.default.removeItem(at: resumeDataFile)
+            // If cached resumeData failed (expired presigned CDN URL / HTTP 416), purge and retry cleanly;
+            // if a fresh download hit a transient stall/network drop, also allow 1 clean retry.
+            if hadResumeData {
+                try? FileManager.default.removeItem(at: resumeDataFile)
+            }
+            tracker.reset(fileKey: fileKey)
+            try await Task.sleep(nanoseconds: 500_000_000)
+            guard isCurrentRun(runID, for: id) else { throw CancellationError() }
             try await downloadSingleFile(
                 id: id,
+                runID: runID,
+                fileKey: fileKey,
                 url: url,
                 destinationFile: destinationFile,
                 resumeDataFile: resumeDataFile,
-                allowResume: false,
+                allowResume: FileManager.default.fileExists(atPath: resumeDataFile.path),
                 fileLabel: fileLabel,
-                bytesPrior: bytesPrior,
-                overallTotalBytes: overallTotalBytes
+                tracker: tracker
             )
         }
     }
 
     private func downloadSingleFile(
         id: VeloraModelID,
+        runID: UUID,
+        fileKey: String,
         url: URL,
         destinationFile: URL,
         resumeDataFile: URL,
         allowResume: Bool,
         fileLabel: String,
-        bytesPrior: Int64,
-        overallTotalBytes: Int64
+        tracker: RepoProgressTracker
     ) async throws {
         let controller = SingleFileDownloadController(
             url: url,
@@ -543,22 +814,23 @@ final class MacModelDownloadManager: ObservableObject {
             resumeDataFile: resumeDataFile,
             allowResume: allowResume
         ) { [weak self] controllerRef, written, expected in
+            guard let snap = tracker.update(fileKey: fileKey, written: written, expected: expected) else {
+                return
+            }
             Task { @MainActor [weak self] in
                 guard let self,
+                      self.isCurrentRun(runID, for: id),
                       let controllerRef,
-                      self.activeDelegates[id] === controllerRef else {
+                      self.activeDelegates[id]?[fileKey] === controllerRef else {
                     return
                 }
-                // Never overwrite terminal or verifying states with late progress callbacks.
                 switch self.states[id] {
-                case .queued, .downloading:
-                    let currentTotal = max(overallTotalBytes, bytesPrior + max(expected, written))
-                    let currentDone = min(currentTotal, bytesPrior + written)
-                    let fraction = currentTotal > 0 ? Double(currentDone) / Double(currentTotal) : 0
+                case .queued, .downloading, .verifying:
                     self.states[id] = .downloading(
-                        fraction: min(max(fraction, 0), 1),
-                        bytesCompleted: currentDone,
-                        bytesTotal: currentTotal,
+                        fraction: snap.fraction,
+                        bytesCompleted: snap.completed,
+                        bytesTotal: snap.total,
+                        bytesPerSecond: snap.bytesPerSecond,
                         fileLabel: fileLabel
                     )
                 default:
@@ -566,11 +838,9 @@ final class MacModelDownloadManager: ObservableObject {
                 }
             }
         }
-        activeDelegates[id] = controller
+        try registerController(controller, for: id, runID: runID, key: fileKey)
         defer {
-            if activeDelegates[id] === controller {
-                activeDelegates[id] = nil
-            }
+            unregisterController(controller, for: id, key: fileKey)
         }
         try await controller.run()
     }
@@ -595,6 +865,9 @@ final class MacModelDownloadManager: ObservableObject {
             }
         case .qwen3ASR06B, .qwen3ASR17B:
             MacSpeculativeEngines.shared.reloadASRArchitectureMode()
+            if MacSpeculativeEngines.assetsAvailable {
+                MacSpeculativeEngines.shared.prewarm()
+            }
         }
     }
 
@@ -655,8 +928,6 @@ final class MacModelDownloadManager: ObservableObject {
     }
 
     private static func ensureSufficientDiskSpace(requiredBytes: Int64, at directoryURL: URL) throws {
-        // Resolve symlinks so disk capacity is measured on the actual target volume
-        // (e.g. an external SSD if the user symlinked ~/Library/Application Support/Velora/Models).
         let targetVolumeURL = directoryURL.resolvingSymlinksInPath()
         let values = try targetVolumeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         if let available = values.volumeAvailableCapacityForImportantUsage, available < requiredBytes {
@@ -680,8 +951,6 @@ final class MacModelDownloadManager: ObservableObject {
         }.value
     }
 
-    /// Runs a child process while draining stdout and stderr concurrently BEFORE
-    /// `waitUntilExit()` to eliminate any 64 KB pipe buffer deadlock.
     private nonisolated static func runProcessCapturingOutput(
         executablePath: String,
         arguments: [String]
@@ -719,8 +988,6 @@ final class MacModelDownloadManager: ObservableObject {
         return (process.terminationStatus, outBox.data, errBox.data)
     }
 
-    /// Pre-scans archive entries with `tar -tvjf` (rejecting symlinks, hardlinks,
-    /// and traversal paths) before extracting with `--no-same-owner --no-same-permissions`.
     private static func extractTarBz2Safely(archive: URL, into destination: URL) async throws {
         try await Task.detached(priority: .utility) {
             let listResult = try runProcessCapturingOutput(
@@ -786,6 +1053,81 @@ final class MacModelDownloadManager: ObservableObject {
     }
 }
 
+// MARK: - Thread-Safe Concurrent Repo Progress & Rolling Speed Tracker
+
+private final class RepoProgressTracker: @unchecked Sendable {
+    struct Snapshot: Sendable {
+        var fraction: Double
+        var completed: Int64
+        var total: Int64
+        var bytesPerSecond: Double
+    }
+
+    private let lock = NSLock()
+    private let baseTotalBytes: Int64
+    private var fileWritten: [String: Int64] = [:]
+    private var fileExpected: [String: Int64] = [:]
+    private var speedSamples: [(time: TimeInterval, totalBytes: Int64)] = []
+    private var lastReportAt: TimeInterval = 0
+
+    init(totalExpectedBytes: Int64) {
+        self.baseTotalBytes = max(1, totalExpectedBytes)
+    }
+
+    func update(fileKey: String, written: Int64, expected: Int64) -> Snapshot? {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lock.withLock {
+            fileWritten[fileKey] = max(0, written)
+            if expected > 0 {
+                fileExpected[fileKey] = max(fileExpected[fileKey] ?? 0, expected)
+            }
+            let totalCompleted = fileWritten.values.reduce(Int64(0), +)
+            let observedTotal = max(baseTotalBytes, totalCompleted)
+            let isComplete = expected > 0 && written >= expected
+            guard isComplete || (now - lastReportAt >= 0.15) else {
+                return nil
+            }
+            lastReportAt = now
+            let bps = recordSpeedLocked(now: now, totalBytes: totalCompleted)
+            let fraction = min(1.0, max(0.0, Double(totalCompleted) / Double(observedTotal)))
+            return Snapshot(fraction: fraction, completed: totalCompleted, total: observedTotal, bytesPerSecond: bps)
+        }
+    }
+
+    func reset(fileKey: String) {
+        lock.withLock {
+            fileWritten.removeValue(forKey: fileKey)
+            speedSamples.removeAll()
+        }
+    }
+
+    func markCompleted(fileKey: String, bytes: Int64) -> Snapshot {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lock.withLock {
+            let finalBytes = max(bytes, fileWritten[fileKey] ?? 0)
+            fileWritten[fileKey] = finalBytes
+            let totalCompleted = fileWritten.values.reduce(Int64(0), +)
+            let observedTotal = max(baseTotalBytes, totalCompleted)
+            let bps = recordSpeedLocked(now: now, totalBytes: totalCompleted)
+            let fraction = min(1.0, max(0.0, Double(totalCompleted) / Double(observedTotal)))
+            return Snapshot(fraction: fraction, completed: totalCompleted, total: observedTotal, bytesPerSecond: bps)
+        }
+    }
+
+    private func recordSpeedLocked(now: TimeInterval, totalBytes: Int64) -> Double {
+        speedSamples.append((now, totalBytes))
+        let cutoff = now - 3.0
+        while speedSamples.count > 2, speedSamples[0].time < cutoff {
+            speedSamples.removeFirst()
+        }
+        guard let first = speedSamples.first, let last = speedSamples.last else { return 0 }
+        let dt = last.time - first.time
+        guard dt >= 0.25 else { return 0 }
+        let delta = max(0, last.totalBytes - first.totalBytes)
+        return Double(delta) / dt
+    }
+}
+
 // MARK: - Resumable URLSession Download Controller
 
 private final class SingleFileDownloadController: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
@@ -801,6 +1143,7 @@ private final class SingleFileDownloadController: NSObject, URLSessionDownloadDe
     private var continuation: CheckedContinuation<Void, Error>?
     private var finished = false
     private var cancelledBeforeStart = false
+    private var cancelRequested = false
     private var lastProgressReportAt: TimeInterval = 0
 
     init(
@@ -822,7 +1165,7 @@ private final class SingleFileDownloadController: NSObject, URLSessionDownloadDe
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 let config = URLSessionConfiguration.default
                 config.waitsForConnectivity = true
-                config.timeoutIntervalForRequest = 60
+                config.timeoutIntervalForRequest = 30
                 config.timeoutIntervalForResource = 60 * 60 * 4
                 let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
                 let task: URLSessionDownloadTask
@@ -858,15 +1201,23 @@ private final class SingleFileDownloadController: NSObject, URLSessionDownloadDe
 
     func cancelSavingResumeData() {
         let task: URLSessionDownloadTask? = lock.withLock {
+            guard !cancelRequested && !finished else { return nil }
+            cancelRequested = true
             if downloadTask == nil {
                 cancelledBeforeStart = true
+                return nil
             }
             return downloadTask
         }
-        task?.cancel { [resumeDataFile] resumeData in
+        guard let task else { return }
+        task.cancel { [weak self, resumeDataFile] resumeData in
             if let resumeData, !resumeData.isEmpty {
-                try? resumeData.write(to: resumeDataFile, options: .atomic)
+                let parentDir = resumeDataFile.deletingLastPathComponent()
+                if FileManager.default.fileExists(atPath: parentDir.path) {
+                    try? resumeData.write(to: resumeDataFile, options: .atomic)
+                }
             }
+            self?.complete(.failure(CancellationError()))
         }
     }
 
@@ -901,7 +1252,7 @@ private final class SingleFileDownloadController: NSObject, URLSessionDownloadDe
         let shouldReport: Bool = lock.withLock {
             guard !finished else { return false }
             let isComplete = totalBytesExpectedToWrite > 0 && totalBytesWritten >= totalBytesExpectedToWrite
-            if isComplete || (now - lastProgressReportAt >= 0.1) {
+            if isComplete || (now - lastProgressReportAt >= 0.12) {
                 lastProgressReportAt = now
                 return true
             }
@@ -939,12 +1290,17 @@ private final class SingleFileDownloadController: NSObject, URLSessionDownloadDe
         guard let error else { return }
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            // User cancellation already persisted resumeData via `task.cancel(byProducingResumeData:)`.
-            complete(.failure(CancellationError()))
+            let handledByCancelClosure = lock.withLock { cancelRequested }
+            if !handledByCancelClosure {
+                complete(.failure(CancellationError()))
+            }
             return
         }
         if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data, !resumeData.isEmpty {
-            try? resumeData.write(to: resumeDataFile, options: .atomic)
+            let parentDir = resumeDataFile.deletingLastPathComponent()
+            if FileManager.default.fileExists(atPath: parentDir.path) {
+                try? resumeData.write(to: resumeDataFile, options: .atomic)
+            }
         }
         complete(.failure(error))
     }

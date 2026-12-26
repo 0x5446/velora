@@ -99,9 +99,46 @@ public enum VeloraModelCatalogError: Error, Equatable, Sendable {
     case unsafeArchiveEntry(String)
 }
 
+/// Curated mutually-exclusive model tiers presented during onboarding.
+public enum VeloraModelTier: String, CaseIterable, Identifiable, Sendable, Codable {
+    case fast
+    case flagship
+
+    public var id: String { rawValue }
+
+    public var models: [VeloraModelID] {
+        switch self {
+        case .fast:
+            return [.xasrStreaming, .polish17B]
+        case .flagship:
+            return [.polish4B, .qwen3ASR17B]
+        }
+    }
+
+    public var polishProfile: SpeculativePolishProfile {
+        switch self {
+        case .fast: return .fast
+        case .flagship: return .quality
+        }
+    }
+
+    public var prefersQwenASR: Bool {
+        self == .flagship
+    }
+
+    public var totalApproxSizeBytes: Int64 {
+        models.reduce(Int64(0)) { $0 + VeloraModelCatalog.descriptor(for: $1).approxSizeBytes }
+    }
+
+    public static func recommended(for recommendation: VeloraHardwareRecommendation) -> VeloraModelTier {
+        recommendation.physicalMemoryGB >= 24 ? .flagship : .fast
+    }
+}
+
 public enum VeloraModelCatalog {
     public static let xasrDirectoryName =
         "sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+    public static let xasrRepoID = "0x5446/Velora-XASR-Streaming"
     public static let xasrArchiveSHA256 =
         "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74"
 
@@ -110,12 +147,11 @@ public enum VeloraModelCatalog {
             id: .xasrStreaming,
             kind: .asr,
             directoryName: xasrDirectoryName,
-            approxSizeBytes: 140_500_000,
-            requiredDiskSpaceBytes: 450_000_000,
-            source: .tarBz2Archive(
-                url: URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/\(xasrDirectoryName).tar.bz2")!,
-                sha256: xasrArchiveSHA256,
-                expectedArchiveRoot: xasrDirectoryName
+            approxSizeBytes: 170_000_000,
+            requiredDiskSpaceBytes: 420_000_000,
+            source: .huggingFaceRepo(
+                repoID: xasrRepoID,
+                revision: "main"
             ),
             minRecommendedRAMGB: 8
         ),

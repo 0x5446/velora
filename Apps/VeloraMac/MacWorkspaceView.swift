@@ -1472,7 +1472,7 @@ struct MacWorkspaceView: View {
             }
 
             Section {
-                MacModelManagerView(compact: true)
+                MacModelManagerView(mode: .settings)
             } header: {
                 Text(MacL10n.tr("settings.section.model_manager"))
             }

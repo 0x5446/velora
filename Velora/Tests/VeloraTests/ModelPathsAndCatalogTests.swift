@@ -125,6 +125,16 @@ func modelCatalogBPEVocabAndBundles() {
         languagePreset: .zhEnBilingual
     )
     #expect(VeloraModelCatalog.recommendedBundle(for: rec16Zh) == [.xasrStreaming, .polish17B])
+
+    // Curated onboarding tiers and HuggingFace X-ASR mirror.
+    #expect(VeloraModelTier.recommended(for: rec32) == .flagship)
+    #expect(VeloraModelTier.recommended(for: rec16Zh) == .fast)
+    #expect(VeloraModelTier.fast.models == [.xasrStreaming, .polish17B])
+    #expect(VeloraModelTier.flagship.models == [.polish4B, .qwen3ASR17B])
+    #expect(
+        VeloraModelCatalog.descriptor(for: .xasrStreaming).source
+            == .huggingFaceRepo(repoID: "0x5446/Velora-XASR-Streaming", revision: "main")
+    )
 }
 
 @Test("VeloraModelCatalog validates tar verbose listings and rejects links or traversal")
