@@ -60,11 +60,41 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         })
 
-        // Present 4-step onboarding for brand-new installs that have not yet
-        // completed onboarding AND lack Accessibility permission or local models.
-        if !MacOnboardingState.isCompleted && (!AXIsProcessTrusted() || !MacSpeculativeEngines.assetsAvailable) {
+        // Present onboarding if first-run setup is incomplete or core permissions/models
+        // are missing. Otherwise, if launched manually (Spotlight / Finder / `open`),
+        // bring the Workspace window forward so launching never feels unresponsive;
+        // silent Login Item launches stay discreetly in the menu bar.
+        if shouldShowOnboardingOnLaunch {
             showOnboardingWindow()
+        } else if !isLaunchedAsLoginItem() {
+            showSettingsWindow()
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let onboarding = onboardingWindow, onboarding.isVisible {
+            showOnboardingWindow()
+        } else if shouldShowOnboardingOnLaunch {
+            showOnboardingWindow()
+        } else {
+            showSettingsWindow()
+        }
+        return true
+    }
+
+    private var shouldShowOnboardingOnLaunch: Bool {
+        !MacOnboardingState.isCompleted
+            || !AXIsProcessTrusted()
+            || !MacSpeculativeEngines.assetsAvailable
+    }
+
+    private func isLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication),
+              let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else {
+            return false
+        }
+        return prop.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -330,6 +360,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onboardingWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)
+        if onboardingWindow?.isMiniaturized == true {
+            onboardingWindow?.deminiaturize(nil)
+        }
         onboardingWindow?.makeKeyAndOrderFront(nil)
     }
 }

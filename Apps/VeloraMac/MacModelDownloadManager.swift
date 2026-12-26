@@ -12,7 +12,7 @@ enum MacModelMirrorSettings {
         get {
             guard let raw = UserDefaults.standard.string(forKey: VeloraModelMirror.defaultsKey),
                   let parsed = VeloraModelMirror(rawValue: raw) else {
-                return .huggingFace
+                return VeloraModelMirror.recommendedDefault()
             }
             return parsed
         }

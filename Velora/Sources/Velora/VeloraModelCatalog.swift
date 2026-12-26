@@ -12,6 +12,33 @@ public enum VeloraModelMirror: String, CaseIterable, Identifiable, Sendable, Cod
     public static let endpointEnvKey = "VELORA_HF_ENDPOINT"
     public static let modelScopeEndpointEnvKey = "VELORA_MODELSCOPE_ENDPOINT"
 
+    /// Mainland China IANA timezone identifiers used strictly offline to pick a fast
+    /// initial download mirror with zero network calls or IP geolocation.
+    public static let mainlandChinaTimeZoneIdentifiers: Set<String> = [
+        "Asia/Shanghai",
+        "Asia/Chongqing",
+        "Asia/Chungking",
+        "Asia/Harbin",
+        "Asia/Urumqi",
+        "Asia/Kashgar",
+        "PRC",
+    ]
+
+    /// Selects the optimal initial download mirror using purely local system locale
+    /// and timezone signals (zero network requests, zero IP geolocation).
+    public static func recommendedDefault(
+        regionIdentifier: String? = Locale.current.region?.identifier,
+        timeZoneIdentifier: String = TimeZone.current.identifier
+    ) -> VeloraModelMirror {
+        if regionIdentifier?.uppercased() == "CN" {
+            return .modelScope
+        }
+        if mainlandChinaTimeZoneIdentifiers.contains(timeZoneIdentifier) {
+            return .modelScope
+        }
+        return .huggingFace
+    }
+
     public func baseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         switch self {
         case .modelScope:

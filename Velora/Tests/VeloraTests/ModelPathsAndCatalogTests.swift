@@ -261,3 +261,18 @@ func diagnosticRedactorStripsUserPaths() {
     #expect(redacted.contains("(~/Library/Application Support/Velora/Models/polish-mlx-4b)"))
     #expect(redacted.contains("[~/Library/Logs/DiagnosticReports/Velora-2026.ips]"))
 }
+
+@Test("VeloraModelMirror.recommendedDefault selects ModelScope offline for Mainland China and HuggingFace elsewhere")
+func offlineDefaultMirrorSelection() {
+    // Mainland China region or timezone (even with English macOS locale) -> ModelScope
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "CN", timeZoneIdentifier: "Asia/Shanghai") == .modelScope)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "US", timeZoneIdentifier: "Asia/Shanghai") == .modelScope)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: nil, timeZoneIdentifier: "Asia/Urumqi") == .modelScope)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "cn", timeZoneIdentifier: "UTC") == .modelScope)
+
+    // Non-Mainland regions & timezones -> HuggingFace
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "US", timeZoneIdentifier: "America/Los_Angeles") == .huggingFace)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "TW", timeZoneIdentifier: "Asia/Taipei") == .huggingFace)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "HK", timeZoneIdentifier: "Asia/Hong_Kong") == .huggingFace)
+    #expect(VeloraModelMirror.recommendedDefault(regionIdentifier: "SG", timeZoneIdentifier: "Asia/Singapore") == .huggingFace)
+}
